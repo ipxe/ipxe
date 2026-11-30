@@ -77,6 +77,8 @@ static struct pci_device_id bnxt_nics[] = {
 	PCI_ROM( 0x14e4, 0x1751, "14e4-1751", "Broadcom BCM957504", 0 ),
 	PCI_ROM( 0x14e4, 0x1752, "14e4-1752", "Broadcom BCM957502", 0 ),
 	PCI_ROM( 0x14e4, 0x1760, "14e4-1760", "Broadcom BCM957608", 0 ),
+	PCI_ROM( 0x14e4, 0x1761, "14e4-1761", "Broadcom BCM957604", 0 ),
+	PCI_ROM( 0x14e4, 0x1762, "14e4-1762", "Broadcom BCM957602", 0 ),
 	PCI_ROM( 0x14e4, 0x1800, "14e4-1800", "Broadcom BCM957502 MF", 0 ),
 	PCI_ROM( 0x14e4, 0x1801, "14e4-1801", "Broadcom BCM957504 MF", 0 ),
 	PCI_ROM( 0x14e4, 0x1802, "14e4-1802", "Broadcom BCM957508 MF", 0 ),
@@ -824,7 +826,9 @@ static int bnxt_hwrm_ver_get ( struct bnxt *bp )
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P5 );
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P5_PLUS );
 	}
-	if ( bp->chip_num == CHIP_NUM_57608 ) {
+	if ( ( bp->chip_num == CHIP_NUM_57608 ) ||
+	     ( bp->chip_num == CHIP_NUM_57604 ) ||
+	     ( bp->chip_num == CHIP_NUM_57602 ) ) {
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P7 );
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P5_PLUS );
 	}
