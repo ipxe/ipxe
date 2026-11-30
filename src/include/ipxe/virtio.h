@@ -14,6 +14,7 @@ FILE_SECBOOT ( PERMITTED );
 #include <byteswap.h>
 #include <ipxe/dma.h>
 #include <ipxe/pci.h>
+#include <ipxe/devtree.h>
 
 /** Virtio page alignment */
 #define VIRTIO_PAGE 4096
@@ -145,6 +146,75 @@ struct virtio_pci_capability {
 
 /** PCI queue completion queue base address register */
 #define VIRTIO_PCI_CQ 0x30
+
+/** @} */
+
+/**
+ * @defgroup virtio_mmio_common MMIO common device registers
+ * @{
+ */
+
+/** MMIO device magic signature register */
+#define VIRTIO_MMIO_MAGIC 0x000
+
+/** MMIO device magic signature */
+#define VIRTIO_MMIO_MAGIC_SIGNATURE \
+	( ( 'v' << 0 ) | ( 'i' << 8 ) | ( 'r' << 16 ) | ( 't' << 24 ) )
+
+/** MMIO device version register */
+#define VIRTIO_MMIO_VERSION 0x004
+#define VIRTIO_MMIO_VERSION_LEGACY 0x00000001UL		/**< Legacy MMIO */
+
+/** MMIO device supported features register */
+#define VIRTIO_MMIO_FEAT 0x010
+
+/** MMIO device supported features select register */
+#define VIRTIO_MMIO_FEAT_SEL 0x014
+
+/** MMIO negotiated in-use features register */
+#define VIRTIO_MMIO_USED 0x020
+
+/** MMIO negotiated in-use features select register */
+#define VIRTIO_MMIO_USED_SEL 0x024
+
+/** MMIO page size register */
+#define VIRTIO_MMIO_PAGE 0x028
+
+/** MMIO queue select register */
+#define VIRTIO_MMIO_SEL 0x030
+
+/** MMIO maximum queue size register */
+#define VIRTIO_MMIO_MAX 0x034
+
+/** MMIO queue size register */
+#define VIRTIO_MMIO_SIZE 0x038
+
+/** MMIO queue alignment register */
+#define VIRTIO_MMIO_ALIGN 0x03c
+
+/** MMIO queue base address register */
+#define VIRTIO_MMIO_BASE 0x040
+
+/** MMIO queue enable register */
+#define VIRTIO_MMIO_ENABLE 0x044
+
+/** MMIO queue doorbell notification register */
+#define VIRTIO_MMIO_DB 0x050
+
+/** MMIO device status register */
+#define VIRTIO_MMIO_STAT 0x070
+
+/** MMIO queue descriptor array base address register */
+#define VIRTIO_MMIO_DESC 0x080
+
+/** MMIO queue submission queue base address register */
+#define VIRTIO_MMIO_SQ 0x090
+
+/** MMIO queue completion queue base address register */
+#define VIRTIO_MMIO_CQ 0x0a0
+
+/** MMIO device-specific registers */
+#define VIRTIO_MMIO_DEV 0x100
 
 /** @} */
 
@@ -376,6 +446,18 @@ struct virtio_operations {
 	 */
 	void ( * enable ) ( struct virtio_device *virtio,
 			    struct virtio_queue *queue );
+	/**
+	 * Notify queue
+	 *
+	 * @v queue		Virtio queue
+	 */
+	void ( * notify ) ( struct virtio_queue *queue );
+	/**
+	 * Unmap device
+	 *
+	 * @v virtio		Virtio device
+	 */
+	void ( * unmap ) ( struct virtio_device *virtio );
 };
 
 /**
@@ -393,23 +475,6 @@ virtio_submit ( struct virtio_queue *queue, unsigned int index ) {
 
 	/* Populate submission queue entry */
 	sqe->index = cpu_to_le16 ( index );
-}
-
-/**
- * Notify queue
- *
- * @v queue		Virtio queue
- */
-static inline __attribute__ (( always_inline )) void
-virtio_notify ( struct virtio_queue *queue ) {
-
-	/* Write producer index */
-	wmb();
-	queue->sq->prod = cpu_to_le16 ( queue->prod );
-	wmb();
-
-	/* Ring doorbell */
-	iowrite16 ( queue->index, queue->db );
 }
 
 /**
@@ -462,6 +527,8 @@ virtio_is_legacy ( struct virtio_device *virtio ) {
 
 extern int virtio_pci_map ( struct virtio_device *virtio,
 			    struct pci_device *pci );
+extern int virtio_dt_map ( struct virtio_device *virtio,
+			   struct dt_device *dt, unsigned int offset );
 extern int virtio_reset ( struct virtio_device *virtio );
 extern unsigned int virtio_status ( struct virtio_device *virtio,
 				    unsigned int stat );
@@ -469,6 +536,8 @@ extern int virtio_init ( struct virtio_device *virtio,
 			 const struct virtio_features *driver );
 extern int virtio_enable ( struct virtio_device *virtio,
 			   struct virtio_queue *queue, unsigned int count );
+extern void virtio_notify ( struct virtio_device *virtio,
+			    struct virtio_queue *queue );
 extern void virtio_free ( struct virtio_device *virtio,
 			  struct virtio_queue *queue );
 extern void virtio_unmap ( struct virtio_device *virtio );

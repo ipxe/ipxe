@@ -39,6 +39,87 @@ FILE_SECBOOT ( PERMITTED );
 
 /******************************************************************************
  *
+ * Utility functions
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Program queue address
+ *
+ * @v virtio		Virtio device
+ * @v queue		Virtio queue
+ * @v addr		Address
+ * @v offset		Register offset
+ */
+static void virtio_queue_address ( struct virtio_device *virtio,
+				   struct virtio_queue *queue,
+				   void *addr, unsigned int offset ) {
+	physaddr_t phys;
+
+	/* Program address */
+	phys = dma ( &queue->map, addr );
+	iowrite32 ( ( phys & 0xffffffffUL ), ( virtio->common + offset + 0 ) );
+	if ( sizeof ( physaddr_t ) > sizeof ( uint32_t ) ) {
+		iowrite32 ( ( ( ( uint64_t ) phys ) >> 32 ),
+			    ( virtio->common + offset + 4 ) );
+	} else {
+		iowrite32 ( 0, ( virtio->common + offset + 4 ) );
+	}
+}
+
+/**
+ * Notify queue via 16-bit doorbell register
+ *
+ * @v queue		Virtio queue
+ */
+static void virtio_notify_word ( struct virtio_queue *queue ) {
+
+	/* Ring doorbell */
+	iowrite16 ( queue->index, queue->db );
+}
+
+/**
+ * Notify queue via 32-bit doorbell register
+ *
+ * @v queue		Virtio queue
+ */
+static void virtio_notify_dword ( struct virtio_queue *queue ) {
+
+	/* Ring doorbell */
+	iowrite32 ( queue->index, queue->db );
+}
+
+/**
+ * Unmap all device registers
+ *
+ * @v virtio		Virtio device
+ */
+static void virtio_unmap_all ( struct virtio_device *virtio ) {
+
+	/* Unmap device-specific registers */
+	iounmap ( virtio->device );
+
+	/* Unmap notification doorbells */
+	iounmap ( virtio->notify );
+
+	/* Unmap common registers */
+	iounmap ( virtio->common );
+}
+
+/**
+ * Unmap only common registers
+ *
+ * @v virtio		Virtio device
+ */
+static void virtio_unmap_common ( struct virtio_device *virtio ) {
+
+	/* Unmap common registers */
+	iounmap ( virtio->common );
+}
+
+/******************************************************************************
+ *
  * Original ("legacy") device operations
  *
  ******************************************************************************
@@ -128,7 +209,6 @@ static void virtio_legacy_negotiate ( struct virtio_device *virtio ) {
 static void virtio_legacy_size ( struct virtio_device *virtio,
 				 struct virtio_queue *queue,
 				 unsigned int count ) {
-	size_t len;
 
 	/* Select queue */
 	iowrite16 ( queue->index, virtio->common + VIRTIO_LEG_SEL );
@@ -136,14 +216,8 @@ static void virtio_legacy_size ( struct virtio_device *virtio,
 	/* Get (fixed) queue size */
 	count = ioread16 ( virtio->common + VIRTIO_LEG_SIZE );
 
-	/* Calculate queue length */
-	len = virtio_desc_size ( count );
-	len = virtio_align ( len + virtio_sq_size ( count ) );
-	len = virtio_align ( len + virtio_cq_size ( count ) );
-
 	/* Record queue size */
 	queue->count = count;
-	queue->len = len;
 }
 
 /**
@@ -167,7 +241,7 @@ static void virtio_legacy_enable ( struct virtio_device *virtio,
 	len = virtio_align ( len + virtio_sq_size ( count ) );
 	queue->cq = ( base + len );
 	len = virtio_align ( len + virtio_cq_size ( count ) );
-	assert ( len == queue->len );
+	assert ( len <= queue->len );
 
 	/* Program queue base page address */
 	iowrite32 ( ( dma ( &queue->map, queue->desc ) / VIRTIO_PAGE ),
@@ -182,6 +256,8 @@ static struct virtio_operations virtio_legacy_operations = {
 	.negotiate = virtio_legacy_negotiate,
 	.size = virtio_legacy_size,
 	.enable = virtio_legacy_enable,
+	.notify = virtio_notify_word,
+	.unmap = virtio_unmap_all,
 };
 
 /******************************************************************************
@@ -276,7 +352,6 @@ static void virtio_pci_size ( struct virtio_device *virtio,
 			      struct virtio_queue *queue,
 			      unsigned int count ) {
 	unsigned int max;
-	size_t len;
 
 	/* Select queue */
 	iowrite16 ( queue->index, virtio->common + VIRTIO_PCI_SEL );
@@ -287,38 +362,8 @@ static void virtio_pci_size ( struct virtio_device *virtio,
 		count = max;
 	iowrite16 ( count, virtio->common + VIRTIO_PCI_SIZE );
 
-	/* Calculate queue length */
-	len = virtio_align ( virtio_desc_size ( count ) );
-	len = virtio_align ( len + virtio_sq_size ( count ) );
-	len = virtio_align ( len + virtio_cq_size ( count ) );
-
 	/* Record queue size */
 	queue->count = count;
-	queue->len = len;
-}
-
-/**
- * Program queue address
- *
- * @v virtio		Virtio device
- * @v queue		Virtio queue
- * @v addr		Address
- * @v offset		Register offset
- */
-static void virtio_pci_address ( struct virtio_device *virtio,
-				 struct virtio_queue *queue,
-				 void *addr, unsigned int offset ) {
-	physaddr_t phys;
-
-	/* Program address */
-	phys = dma ( &queue->map, addr );
-	iowrite32 ( ( phys & 0xffffffffUL ), ( virtio->common + offset + 0 ) );
-	if ( sizeof ( physaddr_t ) > sizeof ( uint32_t ) ) {
-		iowrite32 ( ( ( ( uint64_t ) phys ) >> 32 ),
-			    ( virtio->common + offset + 4 ) );
-	} else {
-		iowrite32 ( 0, ( virtio->common + offset + 4 ) );
-	}
 }
 
 /**
@@ -345,9 +390,9 @@ static void virtio_pci_enable ( struct virtio_device *virtio,
 	assert ( len == queue->len );
 
 	/* Program queue addresses */
-	virtio_pci_address ( virtio, queue, queue->desc, VIRTIO_PCI_DESC );
-	virtio_pci_address ( virtio, queue, queue->sq, VIRTIO_PCI_SQ );
-	virtio_pci_address ( virtio, queue, queue->cq, VIRTIO_PCI_CQ );
+	virtio_queue_address ( virtio, queue, queue->desc, VIRTIO_PCI_DESC );
+	virtio_queue_address ( virtio, queue, queue->sq, VIRTIO_PCI_SQ );
+	virtio_queue_address ( virtio, queue, queue->cq, VIRTIO_PCI_CQ );
 
 	/* Enable queue */
 	iowrite16 ( 1, virtio->common + VIRTIO_PCI_ENABLE );
@@ -361,6 +406,8 @@ static struct virtio_operations virtio_pci_operations = {
 	.negotiate = virtio_pci_negotiate,
 	.size = virtio_pci_size,
 	.enable = virtio_pci_enable,
+	.notify = virtio_notify_word,
+	.unmap = virtio_unmap_all,
 };
 
 /**
@@ -566,6 +613,284 @@ int virtio_pci_map ( struct virtio_device *virtio, struct pci_device *pci ) {
 
 /******************************************************************************
  *
+ * MMIO device operations
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Reset device
+ *
+ * @v virtio		Virtio device
+ * @ret rc		Return status code
+ */
+static int virtio_mmio_reset ( struct virtio_device *virtio ) {
+	uint32_t stat;
+	unsigned int i;
+
+	/* Reset device */
+	iowrite32 ( 0, virtio->common + VIRTIO_MMIO_STAT );
+
+	/* Wait for reset to complete */
+	for ( i = 0 ; i < VIRTIO_RESET_MAX_WAIT_MS ; i++ ) {
+		stat = ioread32 ( virtio->common + VIRTIO_MMIO_STAT );
+		if ( ! stat )
+			return 0;
+		mdelay ( 1 );
+	}
+
+	DBGC ( virtio, "VIRTIO %s could not reset device\n", virtio->name );
+	return -ETIMEDOUT;
+}
+
+/**
+ * Report driver status
+ *
+ * @v virtio		Virtio device
+ * @ret stat		Actual device status
+ */
+static unsigned int virtio_mmio_status ( struct virtio_device *virtio ) {
+
+	/* Report device status */
+	iowrite32 ( virtio->stat, virtio->common + VIRTIO_MMIO_STAT );
+
+	/* Read back device status */
+	return ioread32 ( virtio->common + VIRTIO_MMIO_STAT );
+}
+
+/**
+ * Get supported features
+ *
+ * @v virtio		Virtio device
+ */
+static void virtio_mmio_supported ( struct virtio_device *virtio ) {
+	struct virtio_features *supported = &virtio->supported;
+	unsigned int i;
+
+	/* Get device supported features */
+	for ( i = 0 ; i < VIRTIO_FEATURE_WORDS ; i++ ) {
+		iowrite32 ( i, virtio->common + VIRTIO_MMIO_FEAT_SEL );
+		supported->word[i] =
+			ioread32 ( virtio->common + VIRTIO_MMIO_FEAT );
+	}
+}
+
+/**
+ * Negotiate device features
+ *
+ * @v virtio		Virtio device
+ */
+static void virtio_mmio_negotiate ( struct virtio_device *virtio ) {
+	struct virtio_features *features = &virtio->features;
+	unsigned int i;
+
+	/* Set in-use features */
+	for ( i = 0 ; i < VIRTIO_FEATURE_WORDS ; i++ ) {
+		iowrite32 ( i, virtio->common + VIRTIO_MMIO_USED_SEL );
+		iowrite32 ( features->word[i],
+			    virtio->common + VIRTIO_MMIO_USED );
+	}
+}
+
+/**
+ * Set queue size
+ *
+ * @v virtio		Virtio device
+ * @v queue		Virtio queue
+ * @v count		Requested size
+ */
+static void virtio_mmio_size ( struct virtio_device *virtio,
+			       struct virtio_queue *queue,
+			       unsigned int count ) {
+	unsigned int max;
+
+	/* Select queue */
+	iowrite32 ( queue->index, virtio->common + VIRTIO_MMIO_SEL );
+
+	/* Set queue size */
+	max = ioread32 ( virtio->common + VIRTIO_MMIO_MAX );
+	if ( count > max )
+		count = max;
+	iowrite32 ( count, virtio->common + VIRTIO_MMIO_SIZE );
+
+	/* Record queue size */
+	queue->count = count;
+}
+
+/**
+ * Enable modern queue
+ *
+ * @v virtio		Virtio device
+ * @v queue		Virtio queue
+ */
+static void virtio_mmio_enable ( struct virtio_device *virtio,
+				 struct virtio_queue *queue ) {
+	unsigned int count = queue->count;
+	void *base = queue->desc;
+	size_t len;
+
+	/* Select queue */
+	iowrite32 ( queue->index, virtio->common + VIRTIO_MMIO_SEL );
+
+	/* Lay out queue regions */
+	len = virtio_align ( virtio_desc_size ( count ) );
+	queue->sq = ( base + len );
+	len = virtio_align ( len + virtio_sq_size ( count ) );
+	queue->cq = ( base + len );
+	len = virtio_align ( len + virtio_cq_size ( count ) );
+	assert ( len == queue->len );
+
+	/* Program queue addresses */
+	virtio_queue_address ( virtio, queue, queue->desc, VIRTIO_MMIO_DESC );
+	virtio_queue_address ( virtio, queue, queue->sq, VIRTIO_MMIO_SQ );
+	virtio_queue_address ( virtio, queue, queue->cq, VIRTIO_MMIO_CQ );
+
+	/* Enable queue */
+	iowrite32 ( 1, virtio->common + VIRTIO_MMIO_ENABLE );
+}
+
+/**
+ * Enable legacy queue
+ *
+ * @v virtio		Virtio device
+ * @v queue		Virtio queue
+ */
+static void virtio_mmio_legacy_enable ( struct virtio_device *virtio,
+					struct virtio_queue *queue ) {
+	unsigned int count = queue->count;
+	void *base = queue->desc;
+	size_t len;
+
+	/* Program page size (same for all queues) */
+	iowrite32 ( VIRTIO_PAGE, virtio->common + VIRTIO_MMIO_PAGE );
+
+	/* Select queue */
+	iowrite32 ( queue->index, virtio->common + VIRTIO_MMIO_SEL );
+
+	/* Lay out queue regions */
+	len = virtio_desc_size ( count );
+	queue->sq = ( base + len );
+	len = virtio_align ( len + virtio_sq_size ( count ) );
+	queue->cq = ( base + len );
+	len = virtio_align ( len + virtio_cq_size ( count ) );
+	assert ( len <= queue->len );
+
+	/* Program completion queue alignment */
+	iowrite32 ( VIRTIO_PAGE, virtio->common + VIRTIO_MMIO_ALIGN );
+
+	/* Program queue base page address */
+	iowrite32 ( ( dma ( &queue->map, queue->desc ) / VIRTIO_PAGE ),
+		    virtio->common + VIRTIO_MMIO_BASE );
+}
+
+/** MMIO device operations */
+static struct virtio_operations virtio_mmio_operations = {
+	.reset = virtio_mmio_reset,
+	.status = virtio_mmio_status,
+	.supported = virtio_mmio_supported,
+	.negotiate = virtio_mmio_negotiate,
+	.size = virtio_mmio_size,
+	.enable = virtio_mmio_enable,
+	.notify = virtio_notify_dword,
+	.unmap = virtio_unmap_common,
+};
+
+/** MMIO legacy device operations */
+static struct virtio_operations virtio_mmio_legacy_operations = {
+	.reset = virtio_mmio_reset,
+	.status = virtio_mmio_status,
+	.supported = virtio_mmio_supported,
+	.negotiate = virtio_mmio_negotiate,
+	.size = virtio_mmio_size,
+	.enable = virtio_mmio_legacy_enable,
+	.notify = virtio_notify_dword,
+	.unmap = virtio_unmap_common,
+};
+
+/**
+ * Map MMIO device
+ *
+ * @v virtio		Virtio device
+ * @ret rc		Return status code
+ */
+static int virtio_mmio_map ( struct virtio_device *virtio ) {
+	uint32_t magic;
+	uint32_t version;
+
+	/* Check magic signature */
+	magic = ioread32 ( virtio->common + VIRTIO_MMIO_MAGIC );
+	if ( magic != VIRTIO_MMIO_MAGIC_SIGNATURE ) {
+		DBGC ( virtio, "VIRTIO %s invalid signature %#08x\n",
+		       virtio->name, magic );
+		return -ENODEV;
+	}
+
+	/* Check version */
+	version = ioread32 ( virtio->common + VIRTIO_MMIO_VERSION );
+	if ( version <= VIRTIO_MMIO_VERSION_LEGACY ) {
+		virtio->op = &virtio_mmio_legacy_operations;
+		DBGC ( virtio, "VIRTIO %s using legacy interface\n",
+		       virtio->name );
+	} else {
+		virtio->op = &virtio_mmio_operations;
+		DBGC ( virtio, "VIRTIO %s using modern interface\n",
+		       virtio->name );
+	}
+
+	/* Place registers */
+	virtio->notify = ( virtio->common + VIRTIO_MMIO_DB );
+	virtio->device = ( virtio->common + VIRTIO_MMIO_DEV );
+
+	/* Set DMA mask */
+	dma_set_mask_64bit ( virtio->dma );
+
+	return 0;
+}
+
+/******************************************************************************
+ *
+ * Devicetree MMIO device operations
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Map devicetree device
+ *
+ * @v virtio		Virtio device
+ * @v dt		Devicetree device
+ * @v offset		Starting node offset
+ * @ret rc		Return status code
+ */
+int virtio_dt_map ( struct virtio_device *virtio, struct dt_device *dt,
+		    unsigned int offset ) {
+	int rc;
+
+	/* Initialise device */
+	virtio->name = dt->dev.name;
+	virtio->dma = &dt->dma;
+
+	/* Map common registers */
+	virtio->common = dt_ioremap ( dt, offset, 0, 0 );
+	if ( ! virtio->common ) {
+		rc = -ENODEV;
+		goto err_ioremap;
+	}
+
+	/* Map MMIO device */
+	if ( ( rc = virtio_mmio_map ( virtio ) ) != 0 )
+		goto err_mmio;
+
+	return 0;
+
+ err_mmio:
+	iounmap ( virtio->common );
+ err_ioremap:
+	return rc;
+}
+
+/******************************************************************************
+ *
  * Transport-independent operations
  *
  ******************************************************************************
@@ -696,6 +1021,7 @@ int virtio_init ( struct virtio_device *virtio,
 int virtio_enable ( struct virtio_device *virtio, struct virtio_queue *queue,
 		    unsigned int count ) {
 	unsigned int offset;
+	size_t len;
 	int rc;
 
 	/* Reset counters */
@@ -712,6 +1038,12 @@ int virtio_enable ( struct virtio_device *virtio, struct virtio_queue *queue,
 		goto err_count;
 	}
 	queue->mask = ( queue->count - 1 );
+
+	/* Calculate queue length (assuming maximal alignment) */
+	len = virtio_align ( virtio_desc_size ( queue->count ) );
+	len = virtio_align ( len + virtio_sq_size ( queue->count ) );
+	len = virtio_align ( len + virtio_cq_size ( queue->count ) );
+	queue->len = len;
 
 	/* Allocate and initialise queue */
 	queue->desc = dma_alloc ( virtio->dma, &queue->map, queue->len,
@@ -756,6 +1088,24 @@ int virtio_enable ( struct virtio_device *virtio, struct virtio_queue *queue,
 }
 
 /**
+ * Notify queue
+ *
+ * @v virtio		Virtio device
+ * @v queue		Virtio queue
+ */
+void virtio_notify ( struct virtio_device *virtio,
+		     struct virtio_queue *queue ) {
+
+	/* Write producer index */
+	wmb();
+	queue->sq->prod = cpu_to_le16 ( queue->prod );
+	wmb();
+
+	/* Ring doorbell */
+	virtio->op->notify ( queue );
+}
+
+/**
  * Free queue
  *
  * @v virtio		Virtio device
@@ -779,12 +1129,6 @@ void virtio_free ( struct virtio_device *virtio, struct virtio_queue *queue ) {
  */
 void virtio_unmap ( struct virtio_device *virtio ) {
 
-	/* Unmap device-specific registers */
-	iounmap ( virtio->device );
-
-	/* Unmap notification doorbells */
-	iounmap ( virtio->notify );
-
-	/* Unmap common registers */
-	iounmap ( virtio->common );
+	/* Unmap registers */
+	virtio->op->unmap ( virtio );
 }

@@ -295,7 +295,7 @@ static void virtio_net_refill_rx ( struct virtio_net *vnet ) {
 
 	/* Notify queue, if applicable */
 	if ( refilled )
-		virtio_notify ( &queue->queue );
+		virtio_notify ( virtio, &queue->queue );
 }
 
 /**
@@ -396,6 +396,7 @@ static void virtio_net_close ( struct net_device *netdev ) {
 static int virtio_net_transmit ( struct net_device *netdev,
 				 struct io_buffer *iobuf ) {
 	struct virtio_net *vnet = netdev->priv;
+	struct virtio_device *virtio = &vnet->virtio;
 	struct virtio_net_queue *queue = &vnet->tx;
 
 	/* Defer packet if there are no available transmit descriptors */
@@ -408,7 +409,7 @@ static int virtio_net_transmit ( struct net_device *netdev,
 	virtio_net_submit ( vnet, queue, iobuf, iob_len ( iobuf ) );
 
 	/* Notify queue */
-	virtio_notify ( &queue->queue );
+	virtio_notify ( virtio, &queue->queue );
 
 	return 0;
 }
@@ -481,36 +482,27 @@ static struct net_device_operations virtio_net_operations = {
 
 /******************************************************************************
  *
- * PCI interface
+ * Virtio device interface
  *
  ******************************************************************************
  */
 
 /**
- * Probe PCI device
+ * Allocate device
  *
- * @v pci		PCI device
- * @ret rc		Return status code
+ * @ret netdev		Network device, or NULL on error
  */
-static int virtio_net_probe ( struct pci_device *pci ) {
+static struct net_device * virtio_net_alloc ( void ) {
 	struct net_device *netdev;
 	struct virtio_net *vnet;
-	struct virtio_device *virtio;
-	int rc;
 
 	/* Allocate and initialise net device */
 	netdev = alloc_etherdev ( sizeof ( *vnet ) );
-	if ( ! netdev ) {
-		rc = -ENOMEM;
-		goto err_alloc;
-	}
+	if ( ! netdev )
+		return NULL;
 	netdev_init ( netdev, &virtio_net_operations );
 	vnet = netdev->priv;
-	pci_set_drvdata ( pci, netdev );
-	netdev->dev = &pci->dev;
-	netdev->dma = &pci->dma;
 	memset ( vnet, 0, sizeof ( *vnet ) );
-	virtio = &vnet->virtio;
 	virtio_net_queue_init ( &vnet->rx, vnet->rx_iobufs, vnet->rx_slots,
 				VIRTIO_NET_RX_INDEX, VIRTIO_NET_RX_COUNT,
 				VIRTIO_NET_RX_MAX, DMA_RX,
@@ -519,12 +511,19 @@ static int virtio_net_probe ( struct pci_device *pci ) {
 				VIRTIO_NET_TX_INDEX, VIRTIO_NET_TX_COUNT,
 				VIRTIO_NET_TX_MAX, DMA_TX, 0 );
 
-	/* Map PCI device */
-	if ( ( rc = virtio_pci_map ( virtio, pci ) ) != 0 ) {
-		DBGC ( vnet, "VNET %s could not map: %s\n",
-		       virtio->name, strerror ( rc ) );
-		goto err_pci_map;
-	}
+	return netdev;
+}
+
+/**
+ * Register device
+ *
+ * @v netdev		Network device
+ * @ret rc		Return status code
+ */
+static int virtio_net_register ( struct net_device *netdev ) {
+	struct virtio_net *vnet = netdev->priv;
+	struct virtio_device *virtio = &vnet->virtio;
+	int rc;
 
 	/* Initialise device */
 	if ( ( rc = virtio_init ( virtio, &virtio_net_features ) ) != 0 ) {
@@ -552,6 +551,71 @@ static int virtio_net_probe ( struct pci_device *pci ) {
  err_register:
 	virtio_reset ( virtio );
  err_init:
+	return rc;
+}
+
+/**
+ * Unregister device
+ *
+ * @v netdev		Network device
+ */
+static void virtio_net_unregister ( struct net_device *netdev ) {
+	struct virtio_net *vnet = netdev->priv;
+	struct virtio_device *virtio = &vnet->virtio;
+
+	/* Unregister network device */
+	unregister_netdev ( netdev );
+
+	/* Reset device */
+	virtio_reset ( virtio );
+}
+
+/******************************************************************************
+ *
+ * PCI interface
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Probe PCI device
+ *
+ * @v pci		PCI device
+ * @ret rc		Return status code
+ */
+static int virtio_net_probe ( struct pci_device *pci ) {
+	struct net_device *netdev;
+	struct virtio_net *vnet;
+	struct virtio_device *virtio;
+	int rc;
+
+	/* Allocate and initialise net device */
+	netdev = virtio_net_alloc();
+	if ( ! netdev ) {
+		rc = -ENOMEM;
+		goto err_alloc;
+	}
+	pci_set_drvdata ( pci, netdev );
+	netdev->dev = &pci->dev;
+	netdev->dma = &pci->dma;
+	vnet = netdev->priv;
+	virtio = &vnet->virtio;
+
+	/* Map PCI device */
+	if ( ( rc = virtio_pci_map ( virtio, pci ) ) != 0 ) {
+		DBGC ( vnet, "VNET %s could not map: %s\n",
+		       virtio->name, strerror ( rc ) );
+		goto err_pci_map;
+	}
+
+	/* Register device */
+	if ( ( rc = virtio_net_register ( netdev ) ) != 0 )
+		goto err_register;
+
+	return 0;
+
+	virtio_net_unregister ( netdev );
+ err_register:
 	virtio_unmap ( virtio );
  err_pci_map:
 	netdev_nullify ( netdev );
@@ -570,11 +634,8 @@ static void virtio_net_remove ( struct pci_device *pci ) {
 	struct virtio_net *vnet = netdev->priv;
 	struct virtio_device *virtio = &vnet->virtio;
 
-	/* Unregister network device */
-	unregister_netdev ( netdev );
-
-	/* Reset device */
-	virtio_reset ( virtio );
+	/* Unregister device */
+	virtio_net_unregister ( netdev );
 
 	/* Free network device */
 	virtio_unmap ( virtio );
@@ -595,4 +656,93 @@ struct pci_driver virtio_net_driver __pci_driver = {
 		      sizeof ( virtio_net_ids[0] ) ),
 	.probe = virtio_net_probe,
 	.remove = virtio_net_remove,
+};
+
+/******************************************************************************
+ *
+ * Devicetree interface
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Probe devicetree device
+ *
+ * @v dt		Devicetree device
+ * @v offset		Starting node offset
+ * @ret rc		Return status code
+ */
+static int virtio_net_dt_probe ( struct dt_device *dt, unsigned int offset ) {
+	struct net_device *netdev;
+	struct virtio_net *vnet;
+	struct virtio_device *virtio;
+	int rc;
+
+	/* Allocate and initialise net device */
+	netdev = virtio_net_alloc();
+	if ( ! netdev ) {
+		rc = -ENOMEM;
+		goto err_alloc;
+	}
+	dt_set_drvdata ( dt, netdev );
+	netdev->dev = &dt->dev;
+	netdev->dma = &dt->dma;
+	vnet = netdev->priv;
+	virtio = &vnet->virtio;
+
+	/* Map devicetree device */
+	if ( ( rc = virtio_dt_map ( virtio, dt, offset ) ) != 0 ) {
+		DBGC ( vnet, "VNET %s could not map: %s\n",
+		       virtio->name, strerror ( rc ) );
+		goto err_dt_map;
+	}
+
+	/* Register device */
+	if ( ( rc = virtio_net_register ( netdev ) ) != 0 )
+		goto err_register;
+
+	return 0;
+
+	virtio_net_unregister ( netdev );
+ err_register:
+	virtio_unmap ( virtio );
+ err_dt_map:
+	netdev_nullify ( netdev );
+	netdev_put ( netdev );
+ err_alloc:
+	return rc;
+}
+
+/**
+ * Remove devicetree device
+ *
+ * @v dt		Devicetree device
+ */
+static void virtio_net_dt_remove ( struct dt_device *dt ) {
+	struct net_device *netdev = dt_get_drvdata ( dt );
+	struct virtio_net *vnet = netdev->priv;
+	struct virtio_device *virtio = &vnet->virtio;
+
+	/* Unregister device */
+	virtio_net_unregister ( netdev );
+
+	/* Free network device */
+	virtio_unmap ( virtio );
+	netdev_nullify ( netdev );
+	netdev_put ( netdev );
+}
+
+/** Virtio network compatible model identifiers */
+static const char * virtio_net_dt_ids[] = {
+	DT_ROM ( "virtio,mmio", "Virtio MMIO" ),
+};
+
+/** Virtio network devicetree driver */
+struct dt_driver virtio_net_dt_driver __dt_driver = {
+	.name = "virtio-net",
+	.ids = virtio_net_dt_ids,
+	.id_count = ( sizeof ( virtio_net_dt_ids ) /
+		      sizeof ( virtio_net_dt_ids[0] ) ),
+	.probe = virtio_net_dt_probe,
+	.remove = virtio_net_dt_remove,
 };
