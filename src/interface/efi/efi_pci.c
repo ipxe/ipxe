@@ -306,17 +306,21 @@ static int efipci_can_probe ( struct pci_device *pci ) {
  */
 static int efipci_root_open ( struct pci_device *pci, EFI_HANDLE *handle,
 			      EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL **root ) {
-	static struct {
+	struct efipci_root_cache {
 		struct pci_range range;
 		EFI_HANDLE handle;
-	} cache;
+	};
+	static struct efipci_root_cache cache;
+	struct efipci_root_cache found;
 	int rc;
 
 	/* Find and cache matching root bridge I/O protocol handle, if any */
-	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count )
-		efipci_discover_any ( pci, &cache.range, &cache.handle );
-	if ( ! cache.handle )
-		return -ENOENT;
+	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count ) {
+		if ( ( rc = efipci_discover_any ( pci, &found.range,
+						  &found.handle ) ) != 0 )
+			return rc;
+		cache = found;
+	}
 	*handle = cache.handle;
 
 	/* Open PCI root bridge I/O protocol */
