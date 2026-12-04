@@ -1,6 +1,6 @@
 /*
- * Copyright © 2018 Broadcom. All Rights Reserved. 
- * The term Broadcom refers to Broadcom Inc. and/or its subsidiaries.
+ * Copyright © 2026 Broadcom. All Rights Reserved. 
+ * The term Broadcom refers to Broadcom Inc. and/or its subsidiaries.
 
  * This program is free software; you can redistribute it and/or modify it under
  * the terms of version 2 of the GNU General Public License as published by the
@@ -65,6 +65,11 @@ void pause_drv(void)
 #define DISP_U16         0x01
 #define DISP_U32         0x02
 #define DISP_U64         0x03
+
+#define DBG_PKT_DUMP_MAX_BYTES  64
+#define DBG_PKT_DUMP_LEN(_len) \
+	(((u32)(_len) > (u32)DBG_PKT_DUMP_MAX_BYTES) ? \
+		(u32)DBG_PKT_DUMP_MAX_BYTES : (u32)(_len))
 
 void dumpmemory1(u8 *buffer, u32 length, u8 flag)
 {
@@ -352,6 +357,8 @@ void debug_resp(struct bnxt *bp, const char *func, u32 resp_len, u16 err)
 		dbg_prn("timedout");
 #if defined(DEBUG_HWRM_DUMP)
 	if (err != STATUS_TIMEOUT) {
+		if (resp_len > (u32)RESP_BUFFER_SIZE)
+			resp_len = (u32)RESP_BUFFER_SIZE;
 		dump_mem((u8 *)bp->hwrm_addr_resp, resp_len, DISP_U8);
 		sleep(1);
 	} else
@@ -445,7 +452,9 @@ void dbg_rxp(u8 *iob, u16 rx_len, u8 drop)
 	else if (drop == 3)
 		dbg_prn("drop VLAN");
 #if defined(DEBUG_RX_DUMP)
-	dump_mem(iob, (u32)rx_len, DISP_U8);
+	if (rx_len > (u16)BNXT_RX_STD_DMA_SZ)
+		rx_len = (u16)BNXT_RX_STD_DMA_SZ;
+	dump_mem(iob, (u32)DBG_PKT_DUMP_LEN(rx_len), DISP_U8);
 #else
 	dbg_prn("\n");
 #endif
@@ -453,9 +462,9 @@ void dbg_rxp(u8 *iob, u16 rx_len, u8 drop)
 
 void dbg_rx_stat(struct bnxt *bp)
 {
-	dbg_prn("- RX Stat Total %d Good %d Drop err %d LB %d\n",
+	dbg_prn("- RX Stat Total %d Good %d Drop err %d LB %d Len %d\n",
 		bp->rx.cnt, bp->rx.good,
-		bp->rx.drop_err, bp->rx.drop_lb);
+		bp->rx.drop_err, bp->rx.drop_lb, bp->rx.drop_len);
 }
 #else
 #define dump_rx_bd(rx_cmp, rx_cmp_hi, desc_idx)
@@ -531,7 +540,8 @@ void dbg_tx_vlan(struct bnxt *bp, char *src, u16 plen, u16 len)
 
 void dump_tx_stat(struct bnxt *bp)
 {
-	dbg_prn("  TX stats cnt %d req_cnt %d", bp->tx.cnt, bp->tx.cnt_req);
+	dbg_prn("  TX stats cnt %d req_cnt %d vlan_skip %d",
+		bp->tx.cnt, bp->tx.cnt_req, bp->tx.vlan_skip);
 	dbg_prn(" prod_id %d cons_id %d\n", bp->tx.prod_id, bp->tx.cons_id);
 }
 
@@ -539,7 +549,7 @@ void dump_tx_pkt(u8 *pkt, u16 len, u16 idx)
 {
 	dbg_prn("  TX(%d) Addr %lx Size %d", idx, virt_to_bus(pkt), len);
 #if defined(DEBUG_TX_DUMP)
-	dump_mem(pkt, (u32)len, DISP_U8);
+	dump_mem(pkt, (u32)DBG_PKT_DUMP_LEN(len), DISP_U8);
 #else
 	dbg_prn("\n");
 #endif
