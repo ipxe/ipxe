@@ -229,9 +229,9 @@ GITVERSION	:= $(shell awk -v ref="$(GITREF)" '$$2 == ref { print $1 }' \
 			   ../.git/packed-refs)
 endif
 endif
-endif
 ifeq ($(GITVERSION),)
 $(error Unable to determine git commit ID)
+endif
 endif
 endif
 MM_VERSION	= $(VERSION_MAJOR).$(VERSION_MINOR)
