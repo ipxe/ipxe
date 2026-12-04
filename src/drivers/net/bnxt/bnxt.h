@@ -1,5 +1,5 @@
 /*
- * Copyright © 2018 Broadcom. All Rights Reserved. 
+ * Copyright © 2026 Broadcom. All Rights Reserved. 
  * The term “Broadcom” refers to Broadcom Inc. and/or its subsidiaries.
 
  * This program is free software; you can redistribute it and/or modify it under
@@ -1116,5 +1116,7 @@ struct bnxt {
 #define CHIP_NUM_57502       0x1752
 
 #define CHIP_NUM_57608       0x1760
+#define CHIP_NUM_57604       0x1761
+#define CHIP_NUM_57602       0x1762
 #define BNXT_ER_TIMER_INTERVAL(x) ( TICKS_PER_SEC * ( (x)->er.drv_poll_freq ) )
 #define BNXT_ER_WAIT_TIMER_INTERVAL(x) ( TICKS_PER_SEC * ( ( (x)->er.normal_wait_period / 10 ) ) )
