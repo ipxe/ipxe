@@ -158,6 +158,10 @@ static int efipci_discover_one ( struct pci_device *pci, EFI_HANDLE handle,
 /**
  * Find closest bus:dev.fn address range within any root bridge
  *
+ * The range and the corresponding root bridge handle are filled in
+ * even on failure, in which case the range is the closest range that
+ * does not contain the target bus:dev.fn address.
+ *
  * @v pci		Starting PCI device
  * @v range		PCI bus:dev.fn address range to fill in
  * @v handle		PCI root bridge I/O handle to fill in
@@ -204,18 +208,17 @@ static int efipci_discover_any ( struct pci_device *pci,
 		if ( ( index < tmp.count ) || ( index > best ) ) {
 			range->start = tmp.start;
 			range->count = tmp.count;
+			*handle = handles[i];
 			best = index;
 		}
 
 		/* Stop if this range contains the target bus:dev.fn address */
-		if ( index < tmp.count ) {
-			*handle = handles[i];
+		if ( index < tmp.count )
 			break;
-		}
 	}
 
-	/* Check for a range containing the target bus:dev.fn address */
-	if ( ! *handle ) {
+	/* Check that the discovered range covers the target address */
+	if ( ( pci->busdevfn - range->start ) >= range->count ) {
 		rc = -ENOENT;
 		goto err_range;
 	}
@@ -312,11 +315,19 @@ static int efipci_root_open ( struct pci_device *pci, EFI_HANDLE *handle,
 	} cache;
 	int rc;
 
-	/* Find and cache matching root bridge I/O protocol handle, if any */
-	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count )
-		efipci_discover_any ( pci, &cache.range, &cache.handle );
-	if ( ! cache.handle )
-		return -ENOENT;
+	/* Find and cache the root bridge I/O protocol handle for this
+	 * bus:dev.fn address range, if any.
+	 *
+	 * A failed lookup still caches the closest non-matching range
+	 * together with the corresponding root bridge handle, which is
+	 * valid for any device within that range and avoids repeated
+	 * futile rediscovery attempts.
+	 */
+	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count ) {
+		if ( ( rc = efipci_discover_any ( pci, &cache.range,
+						  &cache.handle ) ) != 0 )
+			return rc;
+	}
 	*handle = cache.handle;
 
 	/* Open PCI root bridge I/O protocol */
