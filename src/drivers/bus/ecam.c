@@ -37,9 +37,9 @@ FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
 static struct ecam_mapping ecam;
 
 /**
- * Find lowest ECAM allocation not below a given PCI bus:dev.fn address
+ * Find next ECAM allocation in system
  *
- * @v busdevfn		PCI bus:dev.fn address
+ * @v busdevfn		Starting PCI bus:dev.fn address
  * @v range		PCI device address range to fill in
  * @v alloc		ECAM allocation to fill in, or NULL
  * @ret rc		Return status code
@@ -109,19 +109,15 @@ static void ecam_discover ( uint32_t busdevfn, struct pci_range *range ) {
 }
 
 /**
- * Access configuration space for PCI device
+ * Update cached mapped ECAM allocation
  *
- * @v pci		PCI device
+ * @v busdevfn		PCI bus:dev.fn address
  * @ret rc		Return status code
  */
-static int ecam_access ( struct pci_device *pci ) {
+static int ecam_map ( uint32_t busdevfn ) {
 	uint64_t base;
 	size_t len;
 	int rc;
-
-	/* Reuse mapping if possible */
-	if ( ( pci->busdevfn - ecam.range.start ) < ecam.range.count )
-		return ecam.rc;
 
 	/* Clear any existing mapping */
 	if ( ecam.regs ) {
@@ -129,17 +125,10 @@ static int ecam_access ( struct pci_device *pci ) {
 		ecam.regs = NULL;
 	}
 
-	/* Find allocation for this PCI device */
-	if ( ( rc = ecam_find ( pci->busdevfn, &ecam.range,
-				&ecam.alloc ) ) != 0 ) {
-		DBGC ( &ecam, "ECAM found no allocation for " PCI_FMT ": %s\n",
-		       PCI_ARGS ( pci ), strerror ( rc ) );
-		goto err_find;
-	}
-	if ( ecam.range.start > pci->busdevfn ) {
-		DBGC ( &ecam, "ECAM found no allocation for " PCI_FMT "\n",
-		       PCI_ARGS ( pci ) );
-		rc = -ENOENT;
+	/* Find matching or new closest allocation */
+	if ( ( rc = ecam_find ( busdevfn, &ecam.range, &ecam.alloc ) ) != 0 ) {
+		DBGC ( &ecam, "ECAM found no allocations: %s\n",
+		       strerror ( rc ) );
 		goto err_find;
 	}
 
@@ -172,11 +161,36 @@ static int ecam_access ( struct pci_device *pci ) {
 	return 0;
 
 	iounmap ( ecam.regs );
+	ecam.regs = NULL;
  err_ioremap:
  err_range:
  err_find:
 	ecam.rc = rc;
 	return rc;
+}
+
+/**
+ * Access configuration space for PCI device
+ *
+ * @v pci		PCI device
+ * @ret rc		Return status code
+ */
+static int ecam_access ( struct pci_device *pci ) {
+	uint32_t busdevfn = pci->busdevfn;
+
+	/* Update cached mapping, if applicable */
+	if ( ( busdevfn - ecam.range.start ) >= ecam.range.count )
+		ecam_map ( busdevfn );
+
+	/* Check if cached mapping covers this PCI device */
+	if ( ( busdevfn - ecam.range.start ) >= ecam.range.count ) {
+		DBGC ( &ecam, "ECAM found no allocation for " PCI_FMT "\n",
+		       PCI_ARGS ( pci ) );
+		return -ENOENT;
+	}
+
+	/* Use cached mapping */
+	return ecam.rc;
 }
 
 /**
