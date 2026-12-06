@@ -204,17 +204,16 @@ static int efipci_discover_any ( struct pci_device *pci,
 		if ( ( index < tmp.count ) || ( index > best ) ) {
 			range->start = tmp.start;
 			range->count = tmp.count;
+			*handle = handles[i];
 			best = index;
 		}
 
 		/* Stop if this range contains the target bus:dev.fn address */
-		if ( index < tmp.count ) {
-			*handle = handles[i];
+		if ( index < tmp.count )
 			break;
-		}
 	}
 
-	/* Check for a range containing the target bus:dev.fn address */
+	/* Check for failure to find any ranges */
 	if ( ! *handle ) {
 		rc = -ENOENT;
 		goto err_range;
@@ -315,7 +314,7 @@ static int efipci_root_open ( struct pci_device *pci, EFI_HANDLE *handle,
 	/* Find and cache matching root bridge I/O protocol handle, if any */
 	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count )
 		efipci_discover_any ( pci, &cache.range, &cache.handle );
-	if ( ! cache.handle )
+	if ( ( pci->busdevfn - cache.range.start ) >= cache.range.count )
 		return -ENOENT;
 	*handle = cache.handle;
 
