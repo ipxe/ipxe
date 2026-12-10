@@ -78,7 +78,7 @@ struct nodnic_send_wqbb {
 
 struct nodnic_doorbell {
 	mlx_physical_address doorbell_physical;
-	mlx_void *map;
+	mlx_dma map;
 	nodnic_qp_db *qp_doorbell_record;
 };
 struct nodnic_ring {
@@ -86,7 +86,7 @@ struct nodnic_ring {
 	/** Work queue entries */
 	/* TODO: add to memory entity */
 	mlx_physical_address wqe_physical;
-	mlx_void *map;
+	mlx_dma map;
 	/** Size of work queue */
 	mlx_size wq_size;
 	/** Next work queue entry index
@@ -123,7 +123,7 @@ struct _nodnic_cq{
 	/** cq entries */
 	mlx_void *cq_virt;
 	mlx_physical_address cq_physical;
-	mlx_void *map;
+	mlx_dma map;
 	/** cq */
 	mlx_size cq_size;
 	struct nodnic_doorbell arm_cq_doorbell;
@@ -132,7 +132,7 @@ struct _nodnic_cq{
 struct _nodnic_eq{
 	mlx_void *eq_virt;
 	mlx_physical_address eq_physical;
-	mlx_void *map;
+	mlx_dma map;
 	mlx_size eq_size;
 };
 struct _nodnic_device_capabilites{
