@@ -16,7 +16,6 @@ FILE_LICENCE ( GPL2_ONLY );
 #include <ipxe/ethernet.h>
 #include <ipxe/netdevice.h>
 #include "bnxt.h"
-#include "bnxt_dbg.h"
 
 static void bnxt_service_cq ( struct net_device *dev );
 static void bnxt_tx_complete ( struct net_device *dev, u16 hw_idx );
@@ -167,7 +166,12 @@ static int bnxt_get_pci_info ( struct bnxt *bp )
 	/* Virtual function */
 	bp->vf = bnxt_is_pci_vf ( bp->pdev );
 
-	dbg_pci ( bp, __func__, cmd_reg );
+	DBGC2 ( bp, "BNXT %p %s: device %04x:%04x (%cF) irq %d cmd %04x "
+		"subsys %04x:%04x pf %d bar0 %p bar1 %p\n",
+		bp, __func__, bp->pdev->vendor, bp->pdev->device,
+		( bp->vf ? 'V' : 'P' ), bp->pdev->irq, cmd_reg,
+		bp->subsystem_vendor, bp->subsystem_device,
+		bp->pf_num, bp->bar0, bp->bar1 );
 	return STATUS_SUCCESS;
 }
 
@@ -317,7 +321,8 @@ static inline u32 bnxt_tx_avail ( struct bnxt *bp )
 	barrier (  );
 	avail = TX_AVAIL ( bp->tx.ring_cnt );
 	use = TX_IN_USE ( bp->tx.prod_id, bp->tx.cons_id, bp->tx.ring_cnt );
-	dbg_tx_avail ( bp, avail, use );
+	DBGC2 ( bp, "BNXT %p TX avail %d use %d prod %d cons %d\n",
+		bp, avail, use, bp->tx.prod_id, bp->tx.cons_id );
 	return ( avail-use );
 }
 
@@ -351,11 +356,11 @@ static void bnxt_tx_complete ( struct net_device *dev, u16 hw_idx )
 	if ( !iob )
 		return;
 	bp->tx.iob[hw_idx] = NULL;
-	dbg_tx_done ( iob->data, iob_len ( iob ), hw_idx );
+	DBGC2 ( bp, "BNXT %p TX(%d) done len %zd\n",
+		bp, hw_idx, iob_len ( iob ) );
 	netdev_tx_complete ( dev, iob );
 	bp->tx.cons_id = NEXT_IDX ( hw_idx, bp->tx.ring_cnt );
 	bp->tx.cnt++;
-	dump_tx_stat ( bp );
 }
 
 int bnxt_free_rx_iob ( struct bnxt *bp )
@@ -401,7 +406,8 @@ static int bnxt_alloc_rx_iob ( struct bnxt *bp, u16 cons_id, u16 iob_idx )
 		return -ENOMEM;
 	}
 
-	dbg_alloc_rx_iob ( iob, iob_idx, cons_id );
+	DBGC2 ( bp, "BNXT %p RX alloc iob %d %p bd %d\n",
+		bp, iob_idx, iob->data, cons_id );
 	bnxt_set_rx_desc ( ( u8 * )bp->rx.bd_virt, iob, cons_id,
 			   ( u32 ) iob_idx );
 	bp->rx.iob[iob_idx] = iob;
@@ -420,7 +426,9 @@ int bnxt_post_rx_buffers ( struct bnxt *bp )
 		iob_idx = ( cons_id % bp->rx.buf_cnt );
 		if ( !bp->rx.iob[iob_idx] ) {
 			if ( bnxt_alloc_rx_iob ( bp, cons_id, iob_idx ) < 0 ) {
-				dbg_alloc_rx_iob_fail ( iob_idx, cons_id );
+				DBGC ( bp, "BNXT %p RX alloc iob %d failed "
+				       "for cons_id %d\n", bp, iob_idx,
+				       cons_id );
 				break;
 			}
 			bp->rx.iob_cnt++;
@@ -432,7 +440,8 @@ int bnxt_post_rx_buffers ( struct bnxt *bp )
 	}
 
 	if ( cons_id != bp->rx.cons_id ) {
-		dbg_rx_cid ( bp->rx.cons_id, cons_id );
+		DBGC2 ( bp, "BNXT %p RX old cid %d new cid %d\n",
+			bp, bp->rx.cons_id, cons_id );
 		bp->rx.cons_id = cons_id;
 		bnxt_db_rx ( bp, ( u32 )cons_id );
 	}
@@ -513,10 +522,18 @@ void bnxt_rx_process ( struct net_device *dev, struct bnxt *bp,
 	struct io_buffer *iob = bp->rx.iob[desc_idx];
 	u8 drop;
 
-	dump_rx_bd ( rx_cmp, rx_cmp_hi, desc_idx );
+	DBGC2 ( bp, "BNXT %p RX desc_idx %d len %d\n",
+		bp, desc_idx, rx_cmp->len );
+	DBGC2_HDA ( bp, virt_to_phys ( rx_cmp ), rx_cmp,
+		    sizeof ( *rx_cmp ) );
+	DBGC2_HDA ( bp, virt_to_phys ( rx_cmp_hi ), rx_cmp_hi,
+		    sizeof ( *rx_cmp_hi ) );
 	assert ( iob );
 	drop = bnxt_rx_drop ( bp, iob, rx_cmp, rx_cmp_hi, rx_cmp->len );
-	dbg_rxp ( iob->data, bnxt_rx_dump_len ( iob, rx_cmp->len ), drop );
+	DBGC2 ( bp, "BNXT %p RX iob %p len %d drop %d\n",
+		bp, iob->data, rx_cmp->len, drop );
+	DBGC2_HDA ( bp, virt_to_phys ( iob->data ), iob->data,
+		    bnxt_rx_dump_len ( iob, rx_cmp->len ) );
 	if ( drop )
 		netdev_rx_err ( dev, iob, -EINVAL );
 	else
@@ -530,7 +547,9 @@ void bnxt_rx_process ( struct net_device *dev, struct bnxt *bp,
 
 	bnxt_post_rx_buffers ( bp );
 	bnxt_adv_cq_index ( bp, 2 ); /* Rx completion is 2 entries. */
-	dbg_rx_stat ( bp );
+	DBGC2 ( bp, "BNXT %p RX stat total %d good %d drop err %d lb %d\n",
+		bp, bp->rx.cnt, bp->rx.good, bp->rx.drop_err,
+		bp->rx.drop_lb );
 }
 
 static int bnxt_rx_complete ( struct net_device *dev,
@@ -561,7 +580,9 @@ void bnxt_mm_init_hwrm ( struct bnxt *bp, const char *func )
 	memset ( bp->hwrm_addr_dma, 0, DMA_BUFFER_SIZE );
 	bp->hwrm_max_req_len  	= HWRM_MAX_REQ_LEN;
 	bp->hwrm_cmd_timeout 	= HWRM_CMD_DEFAULT_TIMEOUT;
-	dbg_mem ( bp, func );
+	DBGC2 ( bp, "BNXT %p %s: hwrm req %p resp %p dma %p\n",
+		bp, func, bp->hwrm_addr_req, bp->hwrm_addr_resp,
+		bp->hwrm_addr_dma );
 }
 
 void bnxt_mm_init_rings ( struct bnxt *bp, const char *func )
@@ -580,7 +601,9 @@ void bnxt_mm_init_rings ( struct bnxt *bp, const char *func )
 	bp->tx.ring_cnt 	  = MAX_TX_DESC_CNT;
 	bp->rx.ring_cnt 	  = MAX_RX_DESC_CNT;
 	bp->rx.buf_cnt  	  = NUM_RX_BUFFERS;
-	dbg_mem ( bp, func );
+	DBGC2 ( bp, "BNXT %p %s: tx %p rx %p cq %p nq %p\n",
+		bp, func, bp->tx.bd_virt, bp->rx.bd_virt, bp->cq.bd_virt,
+		bp->nq.bd_virt );
 }
 
 void bnxt_mm_nic ( struct bnxt *bp )
@@ -736,8 +759,9 @@ static void short_hwrm_cmd_req ( struct bnxt *bp, u16 len, u16 req_type )
 	sreq.size      = len;
 	sreq.req_addr  = REQ_DMA_ADDR ( bp );
 
-	dbg_short_cmd ( ( u8 * ) &sreq, __func__,
-			sizeof ( struct hwrm_short_input ) );
+	DBGC2 ( bp, "BNXT %p %s: short cmd 0x%04x len %d\n",
+		bp, __func__, req_type, len );
+	DBGC2_HDA ( bp, virt_to_phys ( &sreq ), &sreq, sizeof ( sreq ) );
 	/* Ensure request buffer is flushed before writing short command */
 	wmb();
 	hwrm_write_req ( bp, &sreq, sizeof ( struct hwrm_short_input ) / 4 );
@@ -773,7 +797,18 @@ static int wait_resp ( struct bnxt *bp, u32 tmo, u16 len, const char *func )
 		}
 		udelay ( HWRM_CMD_POLL_WAIT_TIME );
 	}
-	dbg_hw_cmd ( bp, func, len, resp_len, tmo, ret );
+	if ( ret ) {
+		DBGC ( bp, "BNXT %p %s: cmd 0x%04x len %d tmo %d %s 0x%04x\n",
+		       bp, func, req->req_type, len, tmo,
+		       ( ( ret == STATUS_TIMEOUT ) ? "timed out" : "failed" ),
+		       ret );
+	} else {
+		DBGC2 ( bp, "BNXT %p %s: cmd 0x%04x len %d tmo %d done\n",
+			bp, func, req->req_type, len, tmo );
+	}
+	DBGC2_HDA ( bp, virt_to_phys ( req ), req, len );
+	if ( ret != STATUS_TIMEOUT )
+		DBGC2_HDA ( bp, virt_to_phys ( resp ), resp, resp_len );
 	return ( int )ret;
 }
 
@@ -832,7 +867,12 @@ static int bnxt_hwrm_ver_get ( struct bnxt *bp )
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P7 );
 		FLAG_SET ( bp->flags, BNXT_FLAG_IS_CHIP_P5_PLUS );
 	}
-	dbg_fw_ver ( resp, bp->hwrm_cmd_timeout );
+	DBGC ( bp, "BNXT %p FW %d.%d.%d.%d HWRM %d.%d.%d chip %04x "
+	       "cmd timeout %d\n", bp, resp->hwrm_fw_maj_8b,
+	       resp->hwrm_fw_min_8b, resp->hwrm_fw_bld_8b,
+	       resp->hwrm_fw_rsvd_8b, resp->hwrm_intf_maj_8b,
+	       resp->hwrm_intf_min_8b, resp->hwrm_intf_upd_8b,
+	       resp->chip_num, bp->hwrm_cmd_timeout );
 	return STATUS_SUCCESS;
 }
 
@@ -894,7 +934,7 @@ static int bnxt_hwrm_func_resource_qcaps ( struct bnxt *bp )
 	// Statistic Contexts
 	bp->min_stat_ctxs = resp->min_stat_ctx;
 	bp->max_stat_ctxs = resp->max_stat_ctx;
-	dbg_func_resource_qcaps ( bp );
+
 	return STATUS_SUCCESS;
 }
 
@@ -924,7 +964,6 @@ static u32 bnxt_set_ring_info ( struct bnxt *bp )
 	if ( bp->min_stat_ctxs <= DEFAULT_NUMBER_OF_STAT_CTXS )
 		bp->num_stat_ctxs = bp->min_stat_ctxs;
 
-	dbg_num_rings ( bp );
 	enables = ( FUNC_CFG_REQ_ENABLES_NUM_CMPL_RINGS |
 		    FUNC_CFG_REQ_ENABLES_NUM_TX_RINGS |
 		    FUNC_CFG_REQ_ENABLES_NUM_RX_RINGS |
@@ -981,7 +1020,8 @@ static int bnxt_hwrm_func_qcaps_req ( struct bnxt *bp )
 
 	/* Get MAC address for this PF */
 	memcpy ( &bp->mac_addr[0], &resp->mac_address[0], ETH_ALEN );
-	dbg_func_qcaps ( bp );
+	DBGC2 ( bp, "BNXT %p port %d fid 0x%04x MAC %s\n",
+		bp, bp->port_idx, bp->fid, eth_ntoa ( bp->mac_addr ) );
 
 	return STATUS_SUCCESS;
 }
@@ -1023,7 +1063,8 @@ static int bnxt_hwrm_func_qcfg_req ( struct bnxt *bp )
 		/* Get MAC address for this VF */
 		memcpy ( bp->mac_addr, resp->mac_address, ETH_ALEN );
 	}
-	dbg_func_qcfg ( bp );
+	DBGC2 ( bp, "BNXT %p ordinal %d stat_ctx %x vlan %d\n",
+		bp, bp->ordinal_value, bp->stat_ctx_id, bp->vlan_id );
 	return STATUS_SUCCESS;
 }
 
@@ -1510,7 +1551,8 @@ static int bnxt_get_link_speed ( struct bnxt *bp )
 		bp->medium = SET_MEDIUM_DUPLEX ( bp, MEDIUM_FULL_DUPLEX );
 		break;
 	}
-	prn_set_speed ( bp->link_set );
+	DBGC2 ( bp, "BNXT %p set link speed %x\n", bp,
+		( bp->link_set & LINK_SPEED_DRV_MASK ) );
 	return STATUS_SUCCESS;
 }
 
@@ -1752,7 +1794,6 @@ static int bnxt_query_phy_link ( struct bnxt *bp )
 
 	/* If multi_host or NPAR, Do not issue bnxt_get_link_speed */
 	if ( FLAG_TEST ( bp->flags, PORT_PHY_FLAGS ) ) {
-		dbg_flags ( __func__, bp->flags );
 		return STATUS_SUCCESS;
 	}
 
@@ -1773,7 +1814,6 @@ static int bnxt_get_phy_link ( struct bnxt *bp )
 	u16 flag = PHY_STATUS | PHY_SPEED | DETECT_MEDIA;
 
 	DBGP ( "%s\n", __func__ );
-	dbg_chip_info ( bp );
 	for ( i = 0; i < ( bp->wait_link_timeout / 100 ); i++ ) {
 		if ( bnxt_hwrm_port_phy_qcfg ( bp, flag ) != STATUS_SUCCESS )
 			break;
@@ -1785,7 +1825,10 @@ static int bnxt_get_phy_link ( struct bnxt *bp )
 //			break;
 		mdelay ( LINK_POLL_WAIT_TIME );
 	}
-	dbg_link_state ( bp, ( u32 ) ( ( i + 1 ) * 100 ) );
+	DBGC ( bp, "BNXT %p port %d link %s speed %x after %d ms\n",
+	       bp, bp->port_idx,
+	       ( ( bp->link_status == STATUS_LINK_ACTIVE ) ? "up" : "down" ),
+	       bp->current_link_speed, ( ( i + 1 ) * 100 ) );
 	if ( !bp->er.er_rst_on )
 		bnxt_set_link ( bp );
 
@@ -2306,7 +2349,8 @@ static void bnxt_tx_adjust_pkt ( struct bnxt *bp, struct io_buffer *iob )
 		}
 	}
 
-	dbg_tx_vlan ( bp, ( char * )iob->data, prev_len, iob_len ( iob ) );
+	DBGC2 ( bp, "BNXT %p TX VLAN pkt %d mba %d old len %d new len %zd\n",
+		bp, bp->vlan_tx, bp->vlan_id, prev_len, iob_len ( iob ) );
 }
 
 static int bnxt_tx ( struct net_device *dev, struct io_buffer *iob )
@@ -2335,7 +2379,8 @@ static int bnxt_tx ( struct net_device *dev, struct io_buffer *iob )
 	/* If the ring has wrapped, toggle the epoch bit */
 	if ( bp->tx.prod_id > entry )
 		bp->tx.epoch ^= 1;
-	dump_tx_pkt ( ( u8 * ) iob->data, len, bp->tx.prod_id );
+	DBGC2 ( bp, "BNXT %p TX(%d) len %d\n", bp, bp->tx.prod_id, len );
+	DBGC2_HDA ( bp, virt_to_phys ( iob->data ), iob->data, len );
 	/* Packets are ready, update Tx producer idx local and on card. */
 	bnxt_db_tx ( bp, ( u32 ) entry );
 	bp->tx.prod_id = entry;
@@ -2367,7 +2412,8 @@ void bnxt_link_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt )
 		bp->link_status = STATUS_LINK_DOWN;
 
 	bnxt_set_link ( bp );
-	dbg_link_status ( bp );
+	DBGC ( bp, "BNXT %p port %d link %s\n", bp, bp->port_idx,
+	       ( ( bp->link_status == STATUS_LINK_ACTIVE ) ? "up" : "down" ) );
 }
 
 #define BNXT_FW_HEALTH_WIN_OFF	0x3000
@@ -2641,8 +2687,6 @@ void bnxt_link_speed_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt )
 	}
 
 	bnxt_set_link ( bp );
-	dbg_link_info ( bp );
-	dbg_link_status ( bp );
 }
 
 void bnxt_link_speed_chg_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt )
@@ -2655,8 +2699,6 @@ void bnxt_link_speed_chg_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *ev
 	}
 
 	bnxt_set_link ( bp );
-	dbg_link_info ( bp );
-	dbg_link_status ( bp );
 }
 
 void bnxt_port_phy_chg_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt )
@@ -2670,8 +2712,6 @@ void bnxt_port_phy_chg_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt 
 	}
 
 	bnxt_set_link ( bp );
-	dbg_link_info ( bp );
-	dbg_link_status ( bp );
 }
 
 static void bnxt_service_cq ( struct net_device *dev )
@@ -2694,8 +2734,9 @@ static void bnxt_service_cq ( struct net_device *dev )
 			break;
 
 		cq_type = cmp->type & CMPL_BASE_TYPE_MASK;
-		dump_evt ( ( u8 * ) cmp, cq_type, bp->cq.cons_id, 0 );
-		dump_cq ( cmp, bp->cq.cons_id, bp->nq.toggle );
+		DBGC2 ( bp, "BNXT %p CQ type %#x cid %d toggle %d\n",
+			bp, cq_type, bp->cq.cons_id, bp->nq.toggle );
+		DBGC2_HDA ( bp, virt_to_phys ( cmp ), cmp, sizeof ( *cmp ) );
 
 		switch ( cq_type ) {
 		case CMPL_BASE_TYPE_TX_L2:
@@ -2774,8 +2815,9 @@ static void bnxt_service_nq ( struct net_device *dev )
 			break;
 		nq_type = ( nqp->type & NQ_CN_TYPE_MASK );
 		bp->nq.toggle = ( ( nqp->type & NQ_CN_TOGGLE_MASK ) >> NQ_CN_TOGGLE_SFT );
-		dump_evt ( ( u8 * )nqp, nq_type, bp->nq.cons_id, 1 );
-		dump_nq ( nqp, bp->nq.cons_id );
+		DBGC2 ( bp, "BNXT %p NQ type %#x cid %d\n",
+			bp, nq_type, bp->nq.cons_id );
+		DBGC2_HDA ( bp, virt_to_phys ( nqp ), nqp, sizeof ( *nqp ) );
 
 		switch ( nq_type ) {
 		case CMPL_BASE_TYPE_HWRM_ASYNC_EVENT:
