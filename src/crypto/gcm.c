@@ -59,28 +59,6 @@ FILE_SECBOOT ( PERMITTED );
 #define GCM_FL_IV 0x0100
 
 /**
- * GCM field polynomial
- *
- * GCM treats 128-bit blocks as polynomials in GF(2^128) with the
- * field polynomial f(x) = 1 + x + x^2 + x^7 + x^128.
- *
- * In a somewhat bloody-minded interpretation of "big-endian", the
- * constant term (with degree zero) is arbitrarily placed in the
- * leftmost bit of the big-endian binary representation (i.e. the most
- * significant bit of byte 0), thereby failing to correspond to the
- * bit ordering in any CPU architecture in existence.  This
- * necessitates some wholly gratuitous byte reversals when
- * constructing the multiplication tables, since all CPUs will treat
- * bit 0 as being the least significant bit within a byte.
- *
- * The field polynomial maps to the 128-bit constant
- * 0xe1000000000000000000000000000000 (with the x^128 term outside the
- * 128-bit range), and can therefore be treated as a single-byte
- * value.
- */
-#define GCM_POLY 0xe1
-
-/**
  * Hash key for which multiplication tables are cached
  *
  * GCM operates much more efficiently with a cached multiplication
