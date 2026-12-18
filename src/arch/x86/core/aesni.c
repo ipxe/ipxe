@@ -50,10 +50,8 @@ FILE_SECBOOT ( PERMITTED );
  *   that no other code will unexpectedly modify the SSE registers in
  *   the middle of the AES operation.
  *
- * We restore the "%xmm0" register after use, to satisfy the
- * constraints of the IA-32 UEFI ABI (which defines all FPU/MMX/SSE
- * registers as callee-saved).  This is the most restrictive of the
- * ABIs for which this file can be built:
+ * This file may be built for several ABIs with differing constraints
+ * on the preservation of XMM registers:
  *
  * - IA32 UEFI requires all XMM registers to be preserved
  *
@@ -66,11 +64,22 @@ FILE_SECBOOT ( PERMITTED );
  *
  * - System V x86_64 would allow us to modify any of "%xmm0"-"%xmm15"
  *
+ * We choose not to support acceleration under the IA32 UEFI ABI: this
+ * allows us to omit saving and restoring "%xmm0", at the cost of
+ * using unaccelerated AES in the (vanishingly rare) IA32 UEFI
+ * environment.
  */
 
 #include <assert.h>
 #include <ipxe/cpuid.h>
 #include <ipxe/aes.h>
+
+/* Allow acceleration only if we may modify the "%xmm0" register */
+#if defined ( __i386__ ) && defined ( PLATFORM_efi )
+#define AESNI_ACCEL 0
+#else
+#define AESNI_ACCEL 1
+#endif
 
 /**
  * Encrypt data
@@ -88,7 +97,6 @@ static void aesni_encrypt ( struct cipher_algorithm *cipher __unused,
 	const union aes_matrix *key = aes->encrypt.key;
 	const union aes_matrix *in = src;
 	union aes_matrix *out = dst;
-	union aes_matrix save;
 
 	/* Sanity check */
 	assert ( len == sizeof ( *in ) );
@@ -98,15 +106,13 @@ static void aesni_encrypt ( struct cipher_algorithm *cipher __unused,
 	asm ( /* Allow SSE2 and AES-NI instructions */
 	      ".arch .sse2\n\t"
 	      ".arch .aes\n\t"
-	      /* Preserve XMM register */
-	      "movdqu %%xmm0, %1\n\t"
 	      /* Initial round (AddRoundKey) */
-	      "movdqu %3, %%xmm0\n\t"
+	      "movdqu %2, %%xmm0\n\t"
 	      "pxor (%0), %%xmm0\n\t"
 	      /* Intermediate rounds (ShiftRows, SubBytes, MixColumns,
 	       * AddRoundKey).
 	       */
-	      "cmpb $13, %b4\n\t"
+	      "cmpb $13, %b3\n\t"
 	      "jb 2f\n\t"
 	      "je 1f\n\t"
 	      /* 15 rounds (13 intermediate rounds) */
@@ -131,10 +137,8 @@ static void aesni_encrypt ( struct cipher_algorithm *cipher __unused,
 	      "aesenc 0x90(%0), %%xmm0\n\t"
 	      /* Final round (ShiftRows, SubBytes, AddRoundKey) */
 	      "aesenclast 0xa0(%0), %%xmm0\n\t"
-	      "movdqu %%xmm0, %2\n\t"
-	      /* Restore XMM register */
-	      "movdqu %1, %%xmm0\n\t"
-	      : "+r" ( key ), "=m" ( save ), "=m" ( *out )
+	      "movdqu %%xmm0, %1\n\t"
+	      : "+r" ( key ), "=m" ( *out )
 	      : "m" ( *in ), "rm" ( aes->rounds ), "m" ( aes->encrypt ) );
 }
 
@@ -154,7 +158,6 @@ static void aesni_decrypt ( struct cipher_algorithm *cipher __unused,
 	const union aes_matrix *key = aes->decrypt.key;
 	const union aes_matrix *in = src;
 	union aes_matrix *out = dst;
-	union aes_matrix save;
 
 	/* Sanity check */
 	assert ( len == sizeof ( *in ) );
@@ -164,15 +167,13 @@ static void aesni_decrypt ( struct cipher_algorithm *cipher __unused,
 	asm ( /* Allow SSE2 and AES-NI instructions */
 	      ".arch .sse2\n\t"
 	      ".arch .aes\n\t"
-	      /* Preserve XMM register */
-	      "movdqu %%xmm0, %1\n\t"
 	      /* Initial round (AddRoundKey) */
-	      "movdqu %3, %%xmm0\n\t"
+	      "movdqu %2, %%xmm0\n\t"
 	      "pxor (%0), %%xmm0\n\t"
 	      /* Intermediate rounds (InvShiftRows, InvSubBytes,
 	       * InvMixColumns, AddRoundKey).
 	       */
-	      "cmpb $13, %b4\n\t"
+	      "cmpb $13, %b3\n\t"
 	      "jb 2f\n\t"
 	      "je 1f\n\t"
 	      /* 15 rounds (13 intermediate rounds) */
@@ -197,10 +198,8 @@ static void aesni_decrypt ( struct cipher_algorithm *cipher __unused,
 	      "aesdec 0x90(%0), %%xmm0\n\t"
 	      /* Final round (InvShiftRows, InvSubBytes, AddRoundKey) */
 	      "aesdeclast 0xa0(%0), %%xmm0\n\t"
-	      "movdqu %%xmm0, %2\n\t"
-	      /* Restore XMM register */
-	      "movdqu %1, %%xmm0\n\t"
-	      : "+r" ( key ), "=m" ( save ), "=m" ( *out )
+	      "movdqu %%xmm0, %1\n\t"
+	      : "+r" ( key ), "=m" ( *out )
 	      : "m" ( *in ), "rm" ( aes->rounds ), "m" ( aes->decrypt ) );
 }
 
@@ -210,6 +209,10 @@ static void aesni_decrypt ( struct cipher_algorithm *cipher __unused,
  */
 void aes_accelerate ( void ) {
 	struct x86_features features;
+
+	/* Skip acceleration on unsupported platforms */
+	if ( ! AESNI_ACCEL )
+		return;
 
 	/* Detect AES-NI support */
 	x86_features ( &features );
