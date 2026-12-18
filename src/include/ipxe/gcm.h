@@ -43,6 +43,9 @@ union gcm_block {
 	struct gcm_lengths len;
 } __attribute__ (( packed ));
 
+/** GCM block size */
+#define GCM_BLOCKSIZE sizeof ( union gcm_block )
+
 /** GCM context */
 struct gcm_context {
 	/** Accumulated hash (X) */
@@ -55,15 +58,12 @@ struct gcm_context {
 	union gcm_block key;
 	/** Processing flags */
 	unsigned int flags;
+	/** Underlying cipher context */
+	uint8_t raw[0];
 };
 
-/** A GCM mode context */
-#define gcm_context_t( ctxsize )					\
-	struct {							\
-		struct gcm_context gcm;					\
-		uint8_t raw[ (ctxsize) -				\
-			     sizeof ( struct gcm_context ) ];		\
-	}
+/** GCM context size */
+#define GCM_CTX_SIZE sizeof ( struct gcm_context )
 
 extern int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 			const void *key, size_t keylen );
@@ -87,14 +87,13 @@ extern void gcm_auth ( struct cipher_algorithm *cipher, void *ctx,
  */
 #define GCM_CIPHER( _gcm_name, _gcm_cipher, _raw_cipher, _raw_ctxsize,	\
 		    _blocksize )					\
-static_assert ( _blocksize == sizeof ( union gcm_block ) );		\
+static_assert ( _blocksize == GCM_BLOCKSIZE );				\
 struct cipher_algorithm _gcm_cipher = {					\
 	.name		= #_gcm_name,					\
-	.ctxsize	= ( sizeof ( struct gcm_context ) +		\
-			    _raw_ctxsize ),				\
+	.ctxsize	= ( GCM_CTX_SIZE + _raw_ctxsize ),		\
 	.blocksize	= 1,						\
-	.alignsize	= sizeof ( union gcm_block ),			\
-	.authsize	= sizeof ( union gcm_block ),			\
+	.alignsize	= GCM_BLOCKSIZE,				\
+	.authsize	= GCM_BLOCKSIZE,				\
 	.confidential	= 1,						\
 	.setkey		= gcm_setkey,					\
 	.setiv		= gcm_setiv,					\

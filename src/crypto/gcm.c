@@ -210,7 +210,7 @@ static void gcm_multiply_x ( const union gcm_block *mult,
  * Construct cached tables
  *
  * @v key		Hash key
- * @v context		Context
+ * @v gcm		GCM context
  */
 static void gcm_cache ( const union gcm_block *key ) {
 	union gcm_block *mult;
@@ -312,22 +312,22 @@ static void gcm_multiply_key ( const union gcm_block *key,
 /**
  * Construct hash
  *
- * @v context		Context
+ * @v gcm		GCM context
  * @v hash		Hash to fill in
  */
-static void gcm_hash ( struct gcm_context *context, union gcm_block *hash ) {
+static void gcm_hash ( struct gcm_context *gcm, union gcm_block *hash ) {
 
 	/* Construct big-endian lengths block */
-	hash->len.add = cpu_to_be64 ( context->len.len.add );
-	hash->len.data = cpu_to_be64 ( context->len.len.data );
-	DBGC2 ( context, "GCM %p len(A)||len(C):\n", context );
-	DBGC2_HDA ( context, 0, hash, sizeof ( *hash ) );
+	hash->len.add = cpu_to_be64 ( gcm->len.len.add );
+	hash->len.data = cpu_to_be64 ( gcm->len.len.data );
+	DBGC2 ( gcm, "GCM %p len(A)||len(C):\n", gcm );
+	DBGC2_HDA ( gcm, 0, hash, sizeof ( *hash ) );
 
 	/* Update hash */
-	gcm_xor_block ( &context->hash, hash );
-	gcm_multiply_key ( &context->key, hash );
-	DBGC2 ( context, "GCM %p GHASH(H,A,C):\n", context );
-	DBGC2_HDA ( context, 0, hash, sizeof ( *hash ) );
+	gcm_xor_block ( &gcm->hash, hash );
+	gcm_multiply_key ( &gcm->key, hash );
+	DBGC2 ( gcm, "GCM %p GHASH(H,A,C):\n", gcm );
+	DBGC2_HDA ( gcm, 0, hash, sizeof ( *hash ) );
 }
 
 /**
@@ -343,22 +343,22 @@ static void gcm_hash ( struct gcm_context *context, union gcm_block *hash ) {
 static void gcm_process ( struct cipher_algorithm *cipher, void *ctx,
 			  const void *src, void *dst, size_t len ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
-	unsigned int flags = context->gcm.flags;
+	struct gcm_context *gcm = ctx;
+	unsigned int flags = gcm->flags;
 	union gcm_block tmp;
 	uint64_t *total;
 	size_t frag_len;
 	unsigned int block;
 
 	/* Calculate block number (for debugging) */
-	block = ( ( ( context->gcm.len.len.add + 8 * sizeof ( tmp ) - 1 ) /
+	block = ( ( ( gcm->len.len.add + 8 * sizeof ( tmp ) - 1 ) /
 		    ( 8 * sizeof ( tmp ) ) ) +
-		  ( ( context->gcm.len.len.data + 8 * sizeof ( tmp ) - 1 ) /
+		  ( ( gcm->len.len.data + 8 * sizeof ( tmp ) - 1 ) /
 		    ( 8 * sizeof ( tmp ) ) ) + 1 );
 
 	/* Update total length (in bits) */
 	total = ( ( dst || ( flags & GCM_FL_IV ) ) ?
-		  &context->gcm.len.len.data : &context->gcm.len.len.add );
+		  &gcm->len.len.data : &gcm->len.len.add );
 	*total += ( len * 8 );
 
 	/* Process data */
@@ -370,40 +370,35 @@ static void gcm_process ( struct cipher_algorithm *cipher, void *ctx,
 			frag_len = sizeof ( tmp );
 
 		/* Update hash with input data */
-		gcm_xor ( src, &context->gcm.hash, &context->gcm.hash,
-			  frag_len );
+		gcm_xor ( src, &gcm->hash, &gcm->hash, frag_len );
 
 		/* Encrypt/decrypt block, if applicable */
 		if ( dst ) {
 
 			/* Increment counter */
-			gcm_count ( &context->gcm.ctr, 1 );
+			gcm_count ( &gcm->ctr, 1 );
 
 			/* Encrypt counter */
-			DBGC2 ( context, "GCM %p Y[%d]:\n", context, block );
-			DBGC2_HDA ( context, 0, &context->gcm.ctr,
-				    sizeof ( context->gcm.ctr ) );
-			cipher_encrypt ( raw_cipher, &context->raw,
-					 &context->gcm.ctr, &tmp,
-					 sizeof ( tmp ) );
-			DBGC2 ( context, "GCM %p E(K,Y[%d]):\n",
-				context, block );
-			DBGC2_HDA ( context, 0, &tmp, sizeof ( tmp ) );
+			DBGC2 ( gcm, "GCM %p Y[%d]:\n", gcm, block );
+			DBGC2_HDA ( gcm, 0, &gcm->ctr, sizeof ( gcm->ctr ) );
+			cipher_encrypt ( raw_cipher, gcm->raw, &gcm->ctr,
+					 &tmp, sizeof ( tmp ) );
+			DBGC2 ( gcm, "GCM %p E(K,Y[%d]):\n", gcm, block );
+			DBGC2_HDA ( gcm, 0, &tmp, sizeof ( tmp ) );
 
 			/* Encrypt/decrypt data */
 			gcm_xor ( src, &tmp, dst, frag_len );
 			dst += frag_len;
 
 			/* Update hash with encrypted data, if applicable */
-			gcm_xor ( &tmp, &context->gcm.hash, &context->gcm.hash,
+			gcm_xor ( &tmp, &gcm->hash, &gcm->hash,
 				  ( frag_len & flags ) );
 		}
 
 		/* Update hash */
-		gcm_multiply_key ( &context->gcm.key, &context->gcm.hash );
-		DBGC2 ( context, "GCM %p X[%d]:\n", context, block );
-		DBGC2_HDA ( context, 0, &context->gcm.hash,
-			    sizeof ( context->gcm.hash ) );
+		gcm_multiply_key ( &gcm->key, &gcm->hash );
+		DBGC2 ( gcm, "GCM %p X[%d]:\n", gcm, block );
+		DBGC2_HDA ( gcm, 0, &gcm->hash, sizeof ( gcm->hash ) );
 	}
 }
 
@@ -419,29 +414,28 @@ static void gcm_process ( struct cipher_algorithm *cipher, void *ctx,
 int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 		 const void *key, size_t keylen ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
+	struct gcm_context *gcm = ctx;
 	int rc;
 
 	/* Initialise GCM context */
-	memset ( &context->gcm, 0, sizeof ( context->gcm ) );
+	memset ( gcm, 0, sizeof ( *gcm ) );
 
 	/* Set underlying block cipher key */
-	if ( ( rc = cipher_setkey ( raw_cipher, context->raw, key,
+	if ( ( rc = cipher_setkey ( raw_cipher, gcm->raw, key,
 				    keylen ) ) != 0 )
 		return rc;
 
 	/* Construct GCM hash key */
-	cipher_encrypt ( raw_cipher, context->raw, &context->gcm.ctr,
-			 &context->gcm.key, sizeof ( context->gcm.key ) );
-	DBGC2 ( context, "GCM %p H:\n", context );
-	DBGC2_HDA ( context, 0, &context->gcm.key,
-		    sizeof ( context->gcm.key ) );
+	cipher_encrypt ( raw_cipher, gcm->raw, &gcm->ctr, &gcm->key,
+			 sizeof ( gcm->key ) );
+	DBGC2 ( gcm, "GCM %p H:\n", gcm );
+	DBGC2_HDA ( gcm, 0, &gcm->key, sizeof ( gcm->key ) );
 
 	/* Reset counter */
-	context->gcm.ctr.ctr.value = cpu_to_be32 ( 1 );
+	gcm->ctr.ctr.value = cpu_to_be32 ( 1 );
 
 	/* Construct cached tables */
-	gcm_cache ( &context->gcm.key );
+	gcm_cache ( &gcm->key );
 
 	return 0;
 }
@@ -457,33 +451,33 @@ int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
  */
 int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
 		const void *iv, size_t ivlen ) {
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
+	struct gcm_context *gcm = ctx;
 
 	/* Reset non-key state */
-	memset ( &context->gcm, 0, gcm_offset ( key ) );
+	memset ( gcm, 0, gcm_offset ( key ) );
 	build_assert ( gcm_offset ( key ) > gcm_offset ( hash ) );
 	build_assert ( gcm_offset ( key ) > gcm_offset ( len ) );
 	build_assert ( gcm_offset ( key ) > gcm_offset ( ctr ) );
 
 	/* Reset counter */
-	context->gcm.ctr.ctr.value = cpu_to_be32 ( 1 );
+	gcm->ctr.ctr.value = cpu_to_be32 ( 1 );
 
 	/* Process initialisation vector */
-	if ( ivlen == sizeof ( context->gcm.ctr.ctr.iv ) ) {
+	if ( ivlen == sizeof ( gcm->ctr.ctr.iv ) ) {
 
 		/* Initialisation vector is exactly 96 bits, use it as-is */
-		memcpy ( context->gcm.ctr.ctr.iv, iv, ivlen );
+		memcpy ( gcm->ctr.ctr.iv, iv, ivlen );
 
 	} else if ( ivlen ) {
 
 		/* Calculate hash over initialisation vector */
-		context->gcm.flags = GCM_FL_IV;
+		gcm->flags = GCM_FL_IV;
 		gcm_process ( cipher, ctx, iv, NULL, ivlen );
-		gcm_hash ( &context->gcm, &context->gcm.ctr );
-		assert ( context->gcm.len.len.add == 0 );
+		gcm_hash ( gcm, &gcm->ctr );
+		assert ( gcm->len.len.add == 0 );
 
 		/* Reset non-key, non-counter state */
-		memset ( &context->gcm, 0, gcm_offset ( ctr ) );
+		memset ( gcm, 0, gcm_offset ( ctr ) );
 		build_assert ( gcm_offset ( ctr ) > gcm_offset ( hash ) );
 		build_assert ( gcm_offset ( ctr ) > gcm_offset ( len ) );
 		build_assert ( gcm_offset ( ctr ) < gcm_offset ( key ) );
@@ -494,9 +488,8 @@ int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
 		return -ENOTSUP;
 	}
 
-	DBGC2 ( context, "GCM %p Y[0]:\n", context );
-	DBGC2_HDA ( context, 0, &context->gcm.ctr,
-		    sizeof ( context->gcm.ctr ) );
+	DBGC2 ( gcm, "GCM %p Y[0]:\n", gcm );
+	DBGC2_HDA ( gcm, 0, &gcm->ctr, sizeof ( gcm->ctr ) );
 	return 0;
 }
 
@@ -511,10 +504,10 @@ int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_encrypt ( struct cipher_algorithm *cipher, void *ctx,
 		   const void *src, void *dst, size_t len ) {
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
+	struct gcm_context *gcm = ctx;
 
 	/* Process data */
-	context->gcm.flags = GCM_FL_ENCRYPT;
+	gcm->flags = GCM_FL_ENCRYPT;
 	gcm_process ( cipher, ctx, src, dst, len );
 }
 
@@ -529,10 +522,10 @@ void gcm_encrypt ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_decrypt ( struct cipher_algorithm *cipher, void *ctx,
 		   const void *src, void *dst, size_t len ) {
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
+	struct gcm_context *gcm = ctx;
 
 	/* Process data */
-	context->gcm.flags = 0;
+	gcm->flags = 0;
 	gcm_process ( cipher, ctx, src, dst, len );
 }
 
@@ -545,25 +538,24 @@ void gcm_decrypt ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_auth ( struct cipher_algorithm *cipher, void *ctx, void *auth ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	gcm_context_t ( cipher->ctxsize ) *context = ctx;
+	struct gcm_context *gcm = ctx;
 	union gcm_block *tag = auth;
 	union gcm_block tmp;
 	uint32_t offset;
 
 	/* Construct hash */
-	gcm_hash ( &context->gcm, tag );
+	gcm_hash ( gcm, tag );
 
 	/* Construct encrypted initial counter value */
-	memcpy ( &tmp, &context->gcm.ctr, sizeof ( tmp ) );
-	offset = ( ( -context->gcm.len.len.data ) / ( 8 * sizeof ( tmp ) ) );
+	memcpy ( &tmp, &gcm->ctr, sizeof ( tmp ) );
+	offset = ( ( -gcm->len.len.data ) / ( 8 * sizeof ( tmp ) ) );
 	gcm_count ( &tmp, offset );
-	cipher_encrypt ( raw_cipher, &context->raw, &tmp, &tmp,
-			 sizeof ( tmp ) );
-	DBGC2 ( context, "GCM %p E(K,Y[0]):\n", context );
-	DBGC2_HDA ( context, 0, &tmp, sizeof ( tmp ) );
+	cipher_encrypt ( raw_cipher, gcm->raw, &tmp, &tmp, sizeof ( tmp ) );
+	DBGC2 ( gcm, "GCM %p E(K,Y[0]):\n", gcm );
+	DBGC2_HDA ( gcm, 0, &tmp, sizeof ( tmp ) );
 
 	/* Construct tag */
 	gcm_xor_block ( &tmp, tag );
-	DBGC2 ( context, "GCM %p T:\n", context );
-	DBGC2_HDA ( context, 0, tag, sizeof ( *tag ) );
+	DBGC2 ( gcm, "GCM %p T:\n", gcm );
+	DBGC2_HDA ( gcm, 0, tag, sizeof ( *tag ) );
 }
