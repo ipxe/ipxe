@@ -43,6 +43,9 @@ struct x86_features {
 /** Get standard features */
 #define CPUID_FEATURES 0x00000001UL
 
+/** PCLMULQDQ instruction is supported */
+#define CPUID_FEATURES_INTEL_ECX_PCLMULQDQ 0x00000002UL
+
 /** AES-NI instructions are supported */
 #define CPUID_FEATURES_INTEL_ECX_AESNI 0x02000000UL
 
