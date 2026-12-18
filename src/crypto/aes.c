@@ -846,7 +846,7 @@ int aes_is_accelerated ( void ) {
 /** Basic AES algorithm */
 struct cipher_algorithm aes_algorithm = {
 	.name = "aes",
-	.ctxsize = sizeof ( struct aes_context ),
+	.ctxsize = AES_CTX_SIZE,
 	.blocksize = AES_BLOCKSIZE,
 	.alignsize = 0,
 	.authsize = 0,
@@ -860,12 +860,12 @@ struct cipher_algorithm aes_algorithm = {
 
 /* AES in Electronic Codebook mode */
 ECB_CIPHER ( aes_ecb, aes_ecb_algorithm,
-	     aes_algorithm, struct aes_context, AES_BLOCKSIZE );
+	     aes_algorithm, AES_CTX_SIZE, AES_BLOCKSIZE );
 
 /* AES in Cipher Block Chaining mode */
 CBC_CIPHER ( aes_cbc, aes_cbc_algorithm,
-	     aes_algorithm, struct aes_context, AES_BLOCKSIZE );
+	     aes_algorithm, AES_CTX_SIZE, AES_BLOCKSIZE );
 
 /* AES in Galois/Counter mode */
 GCM_CIPHER ( aes_gcm, aes_gcm_algorithm,
-	     aes_algorithm, struct aes_context, AES_BLOCKSIZE );
+	     aes_algorithm, AES_CTX_SIZE, AES_BLOCKSIZE );

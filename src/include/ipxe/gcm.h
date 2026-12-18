@@ -79,19 +79,19 @@ extern void gcm_auth ( struct cipher_algorithm *cipher, void *ctx,
 /**
  * Create a GCM mode of behaviour of an existing cipher
  *
- * @v _cbc_name		Name for the new CBC cipher
- * @v _cbc_cipher	New cipher algorithm
+ * @v _gcm_name		Name for the new GCM cipher
+ * @v _gcm_cipher	New cipher algorithm
  * @v _raw_cipher	Underlying cipher algorithm
- * @v _raw_context	Context structure for the underlying cipher
+ * @v _raw_ctxsize	Underlying cipher context size
  * @v _blocksize	Cipher block size
  */
-#define GCM_CIPHER( _gcm_name, _gcm_cipher, _raw_cipher, _raw_context,	\
+#define GCM_CIPHER( _gcm_name, _gcm_cipher, _raw_cipher, _raw_ctxsize,	\
 		    _blocksize )					\
 static_assert ( _blocksize == sizeof ( union gcm_block ) );		\
 struct cipher_algorithm _gcm_cipher = {					\
 	.name		= #_gcm_name,					\
 	.ctxsize	= ( sizeof ( struct gcm_context ) +		\
-			    sizeof ( _raw_context ) ),			\
+			    _raw_ctxsize ),				\
 	.blocksize	= 1,						\
 	.alignsize	= sizeof ( union gcm_block ),			\
 	.authsize	= sizeof ( union gcm_block ),			\

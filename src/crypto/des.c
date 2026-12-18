@@ -689,7 +689,7 @@ static void des_decrypt ( struct cipher_algorithm *cipher __unused, void *ctx,
 /** Basic DES algorithm */
 struct cipher_algorithm des_algorithm = {
 	.name = "des",
-	.ctxsize = sizeof ( struct des_context ),
+	.ctxsize = DES_CTX_SIZE,
 	.blocksize = DES_BLOCKSIZE,
 	.alignsize = 0,
 	.authsize = 0,
@@ -703,8 +703,8 @@ struct cipher_algorithm des_algorithm = {
 
 /* DES in Electronic Codebook mode */
 ECB_CIPHER ( des_ecb, des_ecb_algorithm,
-	     des_algorithm, struct des_context, DES_BLOCKSIZE );
+	     des_algorithm, DES_CTX_SIZE, DES_BLOCKSIZE );
 
 /* DES in Cipher Block Chaining mode */
 CBC_CIPHER ( des_cbc, des_cbc_algorithm,
-	     des_algorithm, struct des_context, DES_BLOCKSIZE );
+	     des_algorithm, DES_CTX_SIZE, DES_BLOCKSIZE );

@@ -34,14 +34,14 @@ extern void cbc_decrypt ( struct cipher_algorithm *cipher, void *ctx,
  * @v _cbc_name		Name for the new CBC cipher
  * @v _cbc_cipher	New cipher algorithm
  * @v _raw_cipher	Underlying cipher algorithm
- * @v _raw_context	Context structure for the underlying cipher
+ * @v _raw_ctxsize	Underlying cipher context size
  * @v _blocksize	Cipher block size
  */
-#define CBC_CIPHER( _cbc_name, _cbc_cipher, _raw_cipher, _raw_context,	\
+#define CBC_CIPHER( _cbc_name, _cbc_cipher, _raw_cipher, _raw_ctxsize,	\
 		    _blocksize )					\
 struct cipher_algorithm _cbc_cipher = {					\
 	.name		= #_cbc_name,					\
-	.ctxsize	= ( _blocksize + sizeof ( _raw_context ) ),	\
+	.ctxsize	= ( _blocksize + _raw_ctxsize ),		\
 	.blocksize	= _blocksize,					\
 	.alignsize	= _blocksize,					\
 	.authsize	= 0,						\

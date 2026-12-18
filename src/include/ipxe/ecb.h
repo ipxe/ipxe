@@ -25,14 +25,14 @@ extern void ecb_decrypt ( struct cipher_algorithm *cipher, void *ctx,
  * @v _ecb_name		Name for the new ECB cipher
  * @v _ecb_cipher	New cipher algorithm
  * @v _raw_cipher	Underlying cipher algorithm
- * @v _raw_context	Context structure for the underlying cipher
+ * @v _raw_ctxsize	Underlying cipher context size
  * @v _blocksize	Cipher block size
  */
-#define ECB_CIPHER( _ecb_name, _ecb_cipher, _raw_cipher, _raw_context,	\
+#define ECB_CIPHER( _ecb_name, _ecb_cipher, _raw_cipher, _raw_ctxsize,	\
 		    _blocksize )					\
 struct cipher_algorithm _ecb_cipher = {					\
 	.name		= #_ecb_name,					\
-	.ctxsize	= sizeof ( _raw_context ),			\
+	.ctxsize	= _raw_ctxsize,					\
 	.blocksize	= _blocksize,					\
 	.alignsize	= _blocksize,					\
 	.authsize	= 0,						\
