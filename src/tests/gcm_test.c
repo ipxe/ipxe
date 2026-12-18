@@ -362,7 +362,7 @@ CIPHER_TEST ( gcm_empty_iv, &aes_gcm_algorithm, GCM_KEY_256, IV(),
 	      ADDITIONAL(), PLAINTEXT(), CIPHERTEXT(), AUTH() );
 
 /**
- * Perform Galois/Counter Mode self-test
+ * Perform GCM self-test
  *
  */
 static void gcm_test_exec ( void ) {
@@ -399,8 +399,51 @@ static void gcm_test_exec ( void ) {
 	}
 }
 
-/** Galois/Counter Mode self-test */
-struct self_test gcm_test __self_test = {
-	.name = "gcm",
-	.exec = gcm_test_exec,
+/**
+ * Perform GCM self-test with hardware acceleration disabled
+ *
+ */
+static void gcm_sw_test_exec ( void ) {
+
+	/* Disable hardware acceleration */
+	gcm_decelerate();
+
+	/* Run tests */
+	DBG ( "GCM hardware acceleration disabled\n" );
+	gcm_test_exec();
+
+	/* Restore hardware acceleration (if supported) */
+	gcm_accelerate();
+}
+
+/**
+ * Perform GCM self-test with hardware acceleration enabled
+ *
+ */
+static void gcm_hw_test_exec ( void ) {
+
+	/* Attempt to enable hardware acceleration */
+	gcm_accelerate();
+
+	/* Do not repeat tests if no hardware acceleration exists */
+	if ( ! gcm_is_accelerated() ) {
+		DBG ( "GCM has no hardware acceleration support\n" );
+		return;
+	}
+
+	/* Run tests */
+	DBG ( "GCM hardware acceleration enabled\n" );
+	gcm_test_exec();
+}
+
+/** GCM self-test */
+struct self_test gcm_test[] __self_test = {
+	{
+		.name = "gcm",
+		.exec = gcm_sw_test_exec,
+	},
+	{
+		.name = "gcm-hw",
+		.exec = gcm_hw_test_exec,
+	},
 };

@@ -350,6 +350,14 @@ static inline struct gcm_context * gcm_context ( void *ctx ) {
 		   ~( GCM_BLOCKSIZE - 1 ) ) );
 }
 
+/** Offset of a field within GCM context */
+#define gcm_offset( field ) offsetof ( struct gcm_context, field )
+
+extern void ( * gcm_multiply_key ) ( struct gcm_context *gcm,
+				     union gcm_block *poly );
+extern void ( * gcm_cache_key ) ( struct gcm_context *gcm );
+
+extern void gcm_cache_accel ( struct gcm_context *gcm );
 extern int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 			const void *key, size_t keylen );
 extern int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
@@ -387,5 +395,12 @@ struct cipher_algorithm _gcm_cipher = {					\
 	.auth		= gcm_auth,					\
 	.priv		= &_raw_cipher,					\
 };
+
+/* Allow for architecture-specific hardware acceleration */
+#include <bits/gcm.h>
+
+void gcm_accelerate ( void );
+extern void gcm_decelerate ( void );
+extern int gcm_is_accelerated ( void );
 
 #endif /* _IPXE_GCM_H */

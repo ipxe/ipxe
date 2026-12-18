@@ -59,7 +59,7 @@ FILE_SECBOOT ( PERMITTED );
 #define GCM_FL_IV 0x0100
 
 /**
- * Hash key for which multiplication tables are cached
+ * Context for which multiplication tables are cached
  *
  * GCM operates much more efficiently with a cached multiplication
  * table, which costs 4kB per hash key.  Since this exceeds the
@@ -69,7 +69,7 @@ FILE_SECBOOT ( PERMITTED );
  * file, the same key will be used repeatedly for almost all GCM
  * operations, and so the overhead of recalculation is negligible.
  */
-static const union gcm_block *gcm_cached_key;
+static const struct gcm_context *gcm_cached_ctx;
 
 /**
  * Cached multiplication table (M0) for Shoup's method
@@ -89,8 +89,19 @@ static union gcm_block gcm_cached_mult[256];
  */
 static uint16_t gcm_cached_reduce[256];
 
-/** Offset of a field within GCM context */
-#define gcm_offset( field ) offsetof ( struct gcm_context, field )
+static void gcm_cache_tables ( struct gcm_context *gcm );
+static void gcm_multiply_tables ( struct gcm_context *gcm,
+				  union gcm_block *poly );
+
+/** GCM hardware acceleration mode has been selected */
+static int gcm_selected;
+
+/** Multiply polynomial by hash key in situ */
+void ( * gcm_multiply_key ) ( struct gcm_context *gcm,
+			      union gcm_block *poly ) = gcm_multiply_tables;
+
+/** Construct cached hash key */
+void ( * gcm_cache_key ) ( struct gcm_context *gcm ) = gcm_cache_tables;
 
 /**
  * Reverse bits in a byte
@@ -187,10 +198,9 @@ static void gcm_multiply_x ( const union gcm_block *mult,
 /**
  * Construct cached tables
  *
- * @v key		Hash key
  * @v gcm		GCM context
  */
-static void gcm_cache ( const union gcm_block *key ) {
+static void gcm_cache_tables ( struct gcm_context *gcm ) {
 	union gcm_block *mult;
 	uint16_t reduce;
 	unsigned int this;
@@ -214,7 +224,7 @@ static void gcm_cache ( const union gcm_block *key ) {
 
 			/* Odd number: entry[i] = entry[i - 1] + poly */
 			other = ( this & 0x7f ); /* bit-reversed (i - 1) */
-			gcm_xor ( key, &gcm_cached_mult[other], mult,
+			gcm_xor ( &gcm->key, &gcm_cached_mult[other], mult,
 				  sizeof ( *mult ) );
 			reduce = gcm_cached_reduce[other];
 			reduce ^= be16_to_cpu ( GCM_POLY << 8 );
@@ -231,8 +241,8 @@ static void gcm_cache ( const union gcm_block *key ) {
 		}
 	}
 
-	/* Record cached key */
-	gcm_cached_key = key;
+	/* Record cached context */
+	gcm_cached_ctx = gcm;
 }
 
 /**
@@ -245,7 +255,7 @@ static void gcm_multiply_x_8 ( union gcm_block *poly ) {
 	uint8_t msb;
 
 	/* Reduction table must already have been calculated */
-	assert ( gcm_cached_key != NULL );
+	assert ( gcm_cached_ctx != NULL );
 
 	/* Record most significant byte */
 	byte = &poly->byte[ sizeof ( poly->byte ) - 1 ];
@@ -261,19 +271,22 @@ static void gcm_multiply_x_8 ( union gcm_block *poly ) {
 }
 
 /**
- * Multiply polynomial by hash key in situ
+ * Multiply polynomial by hash key in situ using cached tables
  *
- * @v key		Hash key
+ * @v gcm		GCM context
  * @v poly		Multiplicand and result
  */
-static void gcm_multiply_key ( const union gcm_block *key,
-			       union gcm_block *poly ) {
+static void gcm_multiply_tables ( struct gcm_context *gcm,
+				  union gcm_block *poly ) {
 	union gcm_block res;
 	uint8_t *byte;
 
+	/* Sanity check */
+	assert ( gcm_cache_key == gcm_cache_tables );
+
 	/* Construct tables, if necessary */
-	if ( gcm_cached_key != key )
-		gcm_cache ( key );
+	if ( gcm_cached_ctx != gcm )
+		gcm_cache_tables ( gcm );
 
 	/* Multiply using Shoup's algorithm */
 	byte = &poly->byte[ sizeof ( poly->byte ) - 1 ];
@@ -285,6 +298,40 @@ static void gcm_multiply_key ( const union gcm_block *key,
 
 	/* Overwrite result */
 	memcpy ( poly, &res, sizeof ( *poly ) );
+}
+
+/**
+ * Construct hardware-accelerated pre-shifted cached key
+ *
+ * @v gcm		GCM context
+ */
+void gcm_cache_accel ( struct gcm_context *gcm ) {
+	union gcm_block *key = &gcm->key;
+	union gcm_block tmp;
+	unsigned int toggle;
+	uint8_t byte;
+	uint8_t carry;
+	int i;
+
+	/* Copy key */
+	memcpy ( &tmp, &gcm->key, sizeof ( tmp ) );
+
+	/* Reverse byte order on little-endian CPUs */
+	toggle = ( ( __BYTE_ORDER == __LITTLE_ENDIAN ) ?
+		   ( sizeof ( key->byte ) - 1 ) : 0 );
+
+	/* Divide by (x) by shifting all bits leftward, and correct order */
+	for ( i = ( sizeof ( key->byte ) - 1 ), carry = 0 ; i >= 0 ; i-- ) {
+		byte = tmp.byte[i];
+		key->byte[ i ^ toggle ] = ( carry | ( byte << 1 ) );
+		carry = ( byte >> 7 );
+	}
+
+	/* If result underflows, reduce modulo the field polynomial */
+	if ( carry ) {
+		key->byte[ 0 ^ toggle ] ^= ( GCM_POLY << 1 );
+		key->byte[ ( sizeof ( key->byte ) - 1 ) ^ toggle ] |= 0x01;
+	}
 }
 
 /**
@@ -303,7 +350,7 @@ static void gcm_hash ( struct gcm_context *gcm, union gcm_block *hash ) {
 
 	/* Update hash */
 	gcm_xor_block ( &gcm->hash, hash );
-	gcm_multiply_key ( &gcm->key, hash );
+	gcm_multiply_key ( gcm, hash );
 	DBGC2 ( gcm, "GCM %p GHASH(H,A,C):\n", gcm );
 	DBGC2_HDA ( gcm, 0, hash, sizeof ( *hash ) );
 }
@@ -323,6 +370,8 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 			  void *dst, size_t len ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
 	unsigned int flags = gcm->flags;
+	void ( * multiply ) ( struct gcm_context *gcm, union gcm_block *poly )
+		= gcm_multiply_key;
 	union gcm_block tmp;
 	uint64_t *total;
 	size_t frag_len;
@@ -374,7 +423,7 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 		}
 
 		/* Update hash */
-		gcm_multiply_key ( &gcm->key, &gcm->hash );
+		multiply ( gcm, &gcm->hash );
 		DBGC2 ( gcm, "GCM %p X[%d]:\n", gcm, block );
 		DBGC2_HDA ( gcm, 0, &gcm->hash, sizeof ( gcm->hash ) );
 	}
@@ -395,6 +444,12 @@ int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 	struct gcm_context *gcm = gcm_context ( ctx );
 	int rc;
 
+	/* Attempt (once) to enable GCM hardware acceleration */
+	if ( ! gcm_selected ) {
+		gcm_accelerate();
+		gcm_selected = 1;
+	}
+
 	/* Initialise GCM context */
 	memset ( gcm, 0, sizeof ( *gcm ) );
 
@@ -412,8 +467,8 @@ int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 	/* Reset counter */
 	gcm->ctr.ctr.value = cpu_to_be32 ( 1 );
 
-	/* Construct cached tables */
-	gcm_cache ( &gcm->key );
+	/* Construct cached key */
+	gcm_cache_key ( gcm );
 
 	return 0;
 }
@@ -536,4 +591,30 @@ void gcm_auth ( struct cipher_algorithm *cipher, void *ctx, void *auth ) {
 	gcm_xor_block ( &tmp, tag );
 	DBGC2 ( gcm, "GCM %p T:\n", gcm );
 	DBGC2_HDA ( gcm, 0, tag, sizeof ( *tag ) );
+}
+
+/**
+ * Disable hardware acceleration (for testing)
+ *
+ */
+void gcm_decelerate ( void ) {
+
+	/* Restore original algorithm pointers */
+	gcm_multiply_key = gcm_multiply_tables;
+	gcm_cache_key = gcm_cache_tables;
+	DBGC ( &gcm_selected, "GCM disabled hardware acceleration\n" );
+
+	/* Mark hardware acceleration mode as selected */
+	gcm_selected = 1;
+}
+
+/**
+ * Check if hardware acceleration is currently enabled (for testing)
+ *
+ * @ret is_accelerated	GCM is using hardware acceleration
+ */
+int gcm_is_accelerated ( void ) {
+
+	/* Check if hardware acceleration is enabled */
+	return ( gcm_multiply_key != gcm_multiply_tables );
 }
