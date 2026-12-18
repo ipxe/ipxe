@@ -62,8 +62,21 @@ struct gcm_context {
 	uint8_t raw[0];
 };
 
-/** GCM context size */
-#define GCM_CTX_SIZE sizeof ( struct gcm_context )
+/** GCM context size (including alignment padding) */
+#define GCM_CTX_SIZE ( sizeof ( struct gcm_context ) + GCM_BLOCKSIZE - 1 )
+
+/**
+ * Align GCM context
+ *
+ * @v ctx		Context
+ * @ret gcm		GCM context
+ */
+static inline struct gcm_context * gcm_context ( void *ctx ) {
+
+	return ( ( struct gcm_context * )
+		 ( ( ( ( intptr_t ) ctx ) + GCM_BLOCKSIZE - 1 ) &
+		   ~( GCM_BLOCKSIZE - 1 ) ) );
+}
 
 extern int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 			const void *key, size_t keylen );

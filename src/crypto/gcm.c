@@ -340,10 +340,10 @@ static void gcm_hash ( struct gcm_context *gcm, union gcm_block *hash ) {
  * @v len		Length of data
  * @v flags		Operation flags
  */
-static void gcm_process ( struct cipher_algorithm *cipher, void *ctx,
-			  const void *src, void *dst, size_t len ) {
+static void gcm_process ( struct cipher_algorithm *cipher,
+			  struct gcm_context *gcm, const void *src,
+			  void *dst, size_t len ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	struct gcm_context *gcm = ctx;
 	unsigned int flags = gcm->flags;
 	union gcm_block tmp;
 	uint64_t *total;
@@ -414,7 +414,7 @@ static void gcm_process ( struct cipher_algorithm *cipher, void *ctx,
 int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
 		 const void *key, size_t keylen ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	struct gcm_context *gcm = ctx;
+	struct gcm_context *gcm = gcm_context ( ctx );
 	int rc;
 
 	/* Initialise GCM context */
@@ -451,7 +451,7 @@ int gcm_setkey ( struct cipher_algorithm *cipher, void *ctx,
  */
 int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
 		const void *iv, size_t ivlen ) {
-	struct gcm_context *gcm = ctx;
+	struct gcm_context *gcm = gcm_context ( ctx );
 
 	/* Reset non-key state */
 	memset ( gcm, 0, gcm_offset ( key ) );
@@ -472,7 +472,7 @@ int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
 
 		/* Calculate hash over initialisation vector */
 		gcm->flags = GCM_FL_IV;
-		gcm_process ( cipher, ctx, iv, NULL, ivlen );
+		gcm_process ( cipher, gcm, iv, NULL, ivlen );
 		gcm_hash ( gcm, &gcm->ctr );
 		assert ( gcm->len.len.add == 0 );
 
@@ -504,11 +504,11 @@ int gcm_setiv ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_encrypt ( struct cipher_algorithm *cipher, void *ctx,
 		   const void *src, void *dst, size_t len ) {
-	struct gcm_context *gcm = ctx;
+	struct gcm_context *gcm = gcm_context ( ctx );
 
 	/* Process data */
 	gcm->flags = GCM_FL_ENCRYPT;
-	gcm_process ( cipher, ctx, src, dst, len );
+	gcm_process ( cipher, gcm, src, dst, len );
 }
 
 /**
@@ -522,11 +522,11 @@ void gcm_encrypt ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_decrypt ( struct cipher_algorithm *cipher, void *ctx,
 		   const void *src, void *dst, size_t len ) {
-	struct gcm_context *gcm = ctx;
+	struct gcm_context *gcm = gcm_context ( ctx );
 
 	/* Process data */
 	gcm->flags = 0;
-	gcm_process ( cipher, ctx, src, dst, len );
+	gcm_process ( cipher, gcm, src, dst, len );
 }
 
 /**
@@ -538,7 +538,7 @@ void gcm_decrypt ( struct cipher_algorithm *cipher, void *ctx,
  */
 void gcm_auth ( struct cipher_algorithm *cipher, void *ctx, void *auth ) {
 	struct cipher_algorithm *raw_cipher = cipher->priv;
-	struct gcm_context *gcm = ctx;
+	struct gcm_context *gcm = gcm_context ( ctx );
 	union gcm_block *tag = auth;
 	union gcm_block tmp;
 	uint32_t offset;
