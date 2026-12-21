@@ -641,9 +641,6 @@ static void a3c90x_irq(struct net_device *netdev, int enable)
 					     cmdSetInterruptEnable,
 					     INT_TXCOMPLETE |
 					     INT_UPCOMPLETE);
-		a3c90x_internal_IssueCommand(p->IOAddr,
-					     cmdAcknowledgeInterrupt,
-					     0x661);
 	}
 }
 
