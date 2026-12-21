@@ -375,6 +375,7 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 	union gcm_block tmp;
 	uint64_t *total;
 	size_t frag_len;
+	size_t enc_len;
 	unsigned int block;
 
 	/* Calculate block number (for debugging) */
@@ -397,7 +398,11 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 			frag_len = sizeof ( tmp );
 
 		/* Update hash with input data */
-		gcm_xor ( src, &gcm->hash, &gcm->hash, frag_len );
+		if ( frag_len == sizeof ( tmp ) ) {
+			gcm_xor_block ( src, &gcm->hash );
+		} else {
+			gcm_xor ( src, &gcm->hash, &gcm->hash, frag_len );
+		}
 
 		/* Encrypt/decrypt block, if applicable */
 		if ( dst ) {
@@ -418,8 +423,13 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 			dst += frag_len;
 
 			/* Update hash with encrypted data, if applicable */
-			gcm_xor ( &tmp, &gcm->hash, &gcm->hash,
-				  ( frag_len & flags ) );
+			enc_len = ( frag_len & flags );
+			if ( enc_len == sizeof ( tmp ) ) {
+				gcm_xor_block ( &tmp, &gcm->hash );
+			} else {
+				gcm_xor ( &tmp, &gcm->hash, &gcm->hash,
+					  enc_len );
+			}
 		}
 
 		/* Update hash */
