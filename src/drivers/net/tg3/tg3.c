@@ -308,6 +308,7 @@ static int tg3_transmit(struct net_device *dev, struct io_buffer *iob)
 	struct tg3 *tp = dev->priv;
 	u32 len, entry;
 	physaddr_t mapping;
+	int rc;
 
 	if (tg3_tx_avail(tp) < 1) {
 		DBGC(dev, "Transmit ring full\n");
@@ -316,11 +317,14 @@ static int tg3_transmit(struct net_device *dev, struct io_buffer *iob)
 
 	entry = tp->tx_prod;
 
-	iob_pad(iob, ETH_ZLEN);
-	/* The netdevice core has already called iob_map_tx() for this
-	 * iobuf (because netdev->dma is set), so iob_dma() returns the
-	 * platform-translated bus address suitable for the device.
+	/* Pad packet, then map it. The mapping must be made after
+	 * padding so that it covers the padded length: the netdevice
+	 * core therefore must not map it for us (netdev->dma is left
+	 * unset).
 	 */
+	iob_pad(iob, ETH_ZLEN);
+	if ((rc = iob_map_tx(iob, tp->dma)) != 0)
+			return rc;
 	mapping = iob_dma(iob);
 	len = iob_len(iob);
 
@@ -765,7 +769,6 @@ static int tg3_init_one(struct pci_device *pdev)
 	 * active.
 	 */
 	tp->dma = &pdev->dma;
-	dev->dma = tp->dma;
 	dma_set_mask_64bit ( tp->dma );
 
 	/* Subsystem IDs are required later */
