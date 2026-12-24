@@ -464,7 +464,6 @@ static int flexboot_nodnic_post_send ( struct ib_device *ibdev,
 		goto post_send_done;
 	}
 	wqbb = &send_ring->wqe_virt[wqe_idx & wqe_idx_mask];
-	wq->iobufs[wqe_idx & wqe_idx_mask] = iobuf;
 
 	assert ( flexboot_nodnic->callbacks->
 			fill_send_wqe[qp->type] != NULL );
@@ -477,6 +476,7 @@ static int flexboot_nodnic_post_send ( struct ib_device *ibdev,
 		goto post_send_done;
 	}
 
+	wq->iobufs[wqe_idx & wqe_idx_mask] = iobuf;
 	wq->next_idx++;
 
 	status = port->port_priv.send_doorbell ( &port->port_priv,
