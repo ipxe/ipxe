@@ -50,6 +50,7 @@ typedef  struct{
 	/* ACCESS to BAR0 */
 	void *config;
 #endif
+	mlx_dma_device *dma;
 } __attribute__ (( packed )) mlx_utils;
 
 mlx_status

@@ -209,6 +209,7 @@ static int flexboot_nodnic_complete ( struct ib_device *ibdev,
 			     struct ib_completion_queue *cq,
 				 struct cqe_data *cqe_data ) {
 	struct flexboot_nodnic *flexboot_nodnic = ib_get_drvdata ( ibdev );
+	struct flexboot_nodnic_queue_pair *flexboot_qp;
 	struct ib_work_queue *wq;
 	struct ib_queue_pair *qp;
 	struct io_buffer *iobuf;
@@ -272,7 +273,10 @@ static int flexboot_nodnic_complete ( struct ib_device *ibdev,
 		/* Set received length */
 		len = cqe_data->byte_cnt;
 		assert ( len <= iob_tailroom ( iobuf ) );
-		iob_put ( iobuf, len );
+		flexboot_qp = ib_qp_get_drvdata( qp );
+		memcpy ( iob_put ( iobuf, len ),
+			 flexboot_qp->recv.addr + ( wqe_idx & wqe_idx_mask ) * FLEXBOOT_NODNIC_PACKET_BUF_SIZE,
+			 len );
 		memset ( &recv_dest, 0, sizeof ( recv_dest ) );
 		recv_dest.qpn = qpn;
 		memset ( &recv_source, 0, sizeof ( recv_source ) );
@@ -347,6 +351,23 @@ static void flexboot_nodnic_poll_cq ( struct ib_device *ibdev,
 
 
 /**
+ * Create packet buffer for queue ring
+ *
+ * @v dma		DMA device
+ * @v buf		Send or Recv queue pair packet buffer
+ * @v ring		Send or Recv queue ring
+ * @ret rc		Return status code
+ */
+static int flexboot_nodnic_create_ring_buf ( struct dma_device *dma,
+			      struct flexboot_nodnic_buf *buf,
+			      unsigned int num_wqes) {
+	buf->addr = dma_alloc(dma, &buf->map, num_wqes * FLEXBOOT_NODNIC_PACKET_BUF_SIZE,
+			FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
+	if (!buf->addr)
+		return MLX_OUT_OF_RESOURCES;
+	return MLX_SUCCESS;
+}
+/**
  * Create queue pair
  *
  * @v ibdev		Infiniband device
@@ -358,6 +379,7 @@ static int flexboot_nodnic_create_qp ( struct ib_device *ibdev,
 	struct flexboot_nodnic *flexboot_nodnic = ib_get_drvdata ( ibdev );
 	struct flexboot_nodnic_port *port = &flexboot_nodnic->port[ibdev->port - 1];
 	struct flexboot_nodnic_queue_pair *flexboot_nodnic_qp;
+	struct dma_device *dma = &flexboot_nodnic->pci->dma;
 	mlx_status status = MLX_SUCCESS;
 
 	flexboot_nodnic_qp = (struct flexboot_nodnic_queue_pair *)zalloc(sizeof(*flexboot_nodnic_qp));
@@ -365,6 +387,14 @@ static int flexboot_nodnic_create_qp ( struct ib_device *ibdev,
 		status = MLX_OUT_OF_RESOURCES;
 		goto qp_alloc_err;
 	}
+
+	status = flexboot_nodnic_create_ring_buf(dma, &flexboot_nodnic_qp->send, qp->send.num_wqes);
+	MLX_FATAL_CHECK_STATUS(status, send_buf_err,
+			"failed to allocate dma packet buf for send queue");
+
+	status = flexboot_nodnic_create_ring_buf(dma, &flexboot_nodnic_qp->recv, qp->recv.num_wqes);
+	MLX_FATAL_CHECK_STATUS(status, recv_buf_err,
+			"failed to allocate dma packet buf for recv queue");
 
 	status = nodnic_port_create_qp(&port->port_priv,
 			(nodnic_queue_pair_type) qp->type,
@@ -378,6 +408,12 @@ static int flexboot_nodnic_create_qp ( struct ib_device *ibdev,
 	ib_qp_set_drvdata ( qp, flexboot_nodnic_qp );
 	return status;
 create_err:
+	dma_free(&flexboot_nodnic_qp->recv.map, flexboot_nodnic_qp->recv.addr,
+			qp->recv.num_wqes * FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
+recv_buf_err:
+	dma_free(&flexboot_nodnic_qp->send.map, flexboot_nodnic_qp->send.addr,
+			qp->send.num_wqes * FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
+send_buf_err:
 	free(flexboot_nodnic_qp);
 qp_alloc_err:
 	return status;
@@ -412,6 +448,10 @@ static void flexboot_nodnic_destroy_qp ( struct ib_device *ibdev,
 			(nodnic_queue_pair_type) qp->type,
 			flexboot_nodnic_qp->nodnic_queue_pair);
 
+	dma_free(&flexboot_nodnic_qp->recv.map, flexboot_nodnic_qp->recv.addr,
+			qp->recv.num_wqes * FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
+	dma_free(&flexboot_nodnic_qp->send.map, flexboot_nodnic_qp->send.addr,
+			qp->send.num_wqes * FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
 	free(flexboot_nodnic_qp);
 }
 
@@ -464,7 +504,6 @@ static int flexboot_nodnic_post_send ( struct ib_device *ibdev,
 		goto post_send_done;
 	}
 	wqbb = &send_ring->wqe_virt[wqe_idx & wqe_idx_mask];
-	wq->iobufs[wqe_idx & wqe_idx_mask] = iobuf;
 
 	assert ( flexboot_nodnic->callbacks->
 			fill_send_wqe[qp->type] != NULL );
@@ -477,6 +516,7 @@ static int flexboot_nodnic_post_send ( struct ib_device *ibdev,
 		goto post_send_done;
 	}
 
+	wq->iobufs[wqe_idx & wqe_idx_mask] = iobuf;
 	wq->next_idx++;
 
 	status = port->port_priv.send_doorbell ( &port->port_priv,
@@ -511,6 +551,8 @@ static int flexboot_nodnic_post_recv ( struct ib_device *ibdev,
 	struct nodnic_recv_ring *recv_ring = &nodnic_qp->receive;
 	struct nodnic_recv_wqe *wqe;
 	unsigned int wqe_idx_mask;
+	void *buf;
+	physaddr_t addr;
 	mlx_status status = MLX_SUCCESS;
 
 	/* Allocate work queue entry */
@@ -525,12 +567,14 @@ static int flexboot_nodnic_post_recv ( struct ib_device *ibdev,
 	wq->iobufs[wq->next_idx & wqe_idx_mask] = iobuf;
 	wqe = &((struct nodnic_recv_wqe*)recv_ring->wqe_virt)[wq->next_idx & wqe_idx_mask];
 
-	MLX_FILL_1 ( &wqe->data[0], 0, byte_count, iob_tailroom ( iobuf ) );
+	buf = flexboot_nodnic_qp->recv.addr + ((wq->next_idx & wqe_idx_mask) * FLEXBOOT_NODNIC_PACKET_BUF_SIZE);
+	addr = dma(&flexboot_nodnic_qp->recv.map, buf);
+	MLX_FILL_1 ( &wqe->data[0], 0, byte_count, FLEXBOOT_NODNIC_PACKET_BUF_SIZE );
 	MLX_FILL_1 ( &wqe->data[0], 1, l_key, flexboot_nodnic->device_priv.lkey );
 	MLX_FILL_H ( &wqe->data[0], 2,
-			 local_address_h, virt_to_bus ( iobuf->data ) );
+			 local_address_h, addr );
 	MLX_FILL_1 ( &wqe->data[0], 3,
-			 local_address_l, virt_to_bus ( iobuf->data ) );
+			 local_address_l, addr );
 
 	wq->next_idx++;
 
@@ -1415,6 +1459,7 @@ int init_mlx_utils ( mlx_utils **utils, struct pci_device *pci ) {
 		rc = -1;
 		goto err_utils_init;
 	}
+	(*utils)->dma = &pci->dma;
 	if ( mlx_pci_gw_init ( *utils ) ){
 		DBGC ( utils, "%s: mlx_pci_gw_init failed\n", __FUNCTION__ );
 		rc = -1;

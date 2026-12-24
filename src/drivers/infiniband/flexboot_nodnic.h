@@ -43,6 +43,7 @@ FILE_LICENCE ( GPL2_OR_LATER );
 #define	FLEXBOOT_NODNIC_PAGE_SIZE		(1 << FLEXBOOT_NODNIC_PAGE_SHIFT)
 #define FLEXBOOT_NODNIC_PAGE_MASK		(FLEXBOOT_NODNIC_PAGE_SIZE - 1)
 #define EN_DEFAULT_ADMIN_MTU 1522
+#define FLEXBOOT_NODNIC_PACKET_BUF_SIZE		IB_MAX_PAYLOAD_SIZE
 
 /* Port protocol */
 enum flexboot_nodnic_protocol {
@@ -69,10 +70,17 @@ struct flexboot_nodnic_port {
 	mlx_uint8 cmdsn;
 };
 
+struct flexboot_nodnic_buf {
+	void	*addr;
+	mlx_dma map;
+};
 
 /** A flexboot nodnic queue pair */
 struct flexboot_nodnic_queue_pair {
 	nodnic_qp *nodnic_queue_pair;
+	/* Packet buffers for receive and send */
+	struct flexboot_nodnic_buf recv;
+	struct flexboot_nodnic_buf send;
 };
 
 /** A flexboot nodnic cq */
