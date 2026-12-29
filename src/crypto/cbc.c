@@ -81,25 +81,6 @@ int cbc_setiv ( struct cipher_algorithm *cipher, void *ctx,
 }
 
 /**
- * XOR data blocks
- *
- * @v src		Input data
- * @v dst		Second input data and output data buffer
- * @v len		Length of data
- */
-static void cbc_xor ( const void *src, void *dst, size_t len ) {
-	const uint32_t *srcl = src;
-	uint32_t *dstl = dst;
-	unsigned int i;
-
-	/* Assume that block sizes will always be dword-aligned, for speed */
-	assert ( ( len % sizeof ( *srcl ) ) == 0 );
-
-	for ( i = 0 ; i < ( len / sizeof ( *srcl ) ) ; i++ )
-		dstl[i] ^= srcl[i];
-}
-
-/**
  * Encrypt data
  *
  * @v cipher		Cipher algorithm
@@ -118,7 +99,7 @@ void cbc_encrypt ( struct cipher_algorithm *cipher, void *ctx,
 	assert ( ( len % blocksize ) == 0 );
 
 	while ( len ) {
-		cbc_xor ( src, context->cbc, blocksize );
+		memxor ( context->cbc, src, blocksize );
 		cipher_encrypt ( raw_cipher, context->raw, context->cbc, dst,
 				 blocksize );
 		memcpy ( context->cbc, dst, blocksize );
@@ -151,7 +132,7 @@ void cbc_decrypt ( struct cipher_algorithm *cipher, void *ctx,
 		memcpy ( next_cbc_ctx, src, blocksize );
 		cipher_decrypt ( raw_cipher, context->raw, src, dst,
 				 blocksize );
-		cbc_xor ( context->cbc, dst, blocksize );
+		memxor ( dst, context->cbc, blocksize );
 		memcpy ( context->cbc, next_cbc_ctx, blocksize );
 		dst += blocksize;
 		src += blocksize;
