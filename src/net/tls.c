@@ -258,21 +258,6 @@ static int tls_validator_start ( struct tls_connection *tls );
 	  TLS_VERSION_MAX : TLS_VERSION_TLS_1_2 )
 
 /**
- * XOR data block
- *
- * @v dst		Destination data
- * @v src		Source data
- * @v len		Length of data
- */
-static void tls_xor ( void *dst, const void *src, size_t len ) {
-	const uint8_t *src_bytes = src;
-	uint8_t *dst_bytes = dst;
-
-	while ( len-- )
-		*(dst_bytes++) ^= *(src_bytes++);
-}
-
-/**
  * Determine if TLS connection is ready for application data
  *
  * @v tls		TLS connection
@@ -4072,9 +4057,9 @@ static int tls_send_record ( struct tls_connection *tls, unsigned int type,
 		if ( suite->flags & TLS_CIPHER_FL_SEQUENTIAL_IV ) {
 			memset ( iv.record, 0, sizeof ( iv.record ) );
 			assert ( sizeof ( iv ) >= sizeof ( authhdr.seq ) );
-			tls_xor ( ( ( ( void * ) &iv ) + sizeof ( iv )
-				    - sizeof ( authhdr.seq ) ),
-				  &authhdr.seq, sizeof ( authhdr.seq ) );
+			memxor ( ( ( ( void * ) &iv ) + sizeof ( iv )
+				   - sizeof ( authhdr.seq ) ),
+				 &authhdr.seq, sizeof ( authhdr.seq ) );
 		} else {
 			tls_random ( tls, iv.record, sizeof ( iv.record ) );
 		}
@@ -4359,9 +4344,9 @@ static int tls_new_ciphertext ( struct tls_connection *tls,
 	if ( suite->flags & TLS_CIPHER_FL_SEQUENTIAL_IV ) {
 		memset ( iv.record, 0, sizeof ( iv.record ) );
 		assert ( sizeof ( iv ) >= sizeof ( authhdr.seq ) );
-		tls_xor ( ( ( ( void * ) &iv ) + sizeof ( iv ) -
-			    sizeof ( authhdr.seq ) ), &authhdr.seq,
-			  sizeof ( authhdr.seq ) );
+		memxor ( ( ( ( void * ) &iv ) + sizeof ( iv ) -
+			   sizeof ( authhdr.seq ) ),
+			 &authhdr.seq, sizeof ( authhdr.seq ) );
 	}
 	memcpy ( iv.record, first->data, sizeof ( iv.record ) );
 	iob_pull ( first, sizeof ( iv.record ) );
