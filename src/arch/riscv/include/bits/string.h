@@ -80,4 +80,40 @@ memmove ( void *dest, const void *src, size_t len ) {
 	return dest;
 }
 
+/**
+ * XOR memory region
+ *
+ * @v dest		Destination region
+ * @v src		Source region
+ * @v len		Length
+ * @ret dest		Destination region
+ */
+static inline __attribute__ (( always_inline )) void *
+memxor ( void *dest, const void *src, size_t len ) {
+	union {
+		uint64_t u64[2];
+		uint32_t u32[4];
+	} __attribute__ (( __may_alias__ )) *dest16_u = dest;
+	const union {
+		uint64_t u64[2];
+		uint32_t u32[4];
+	} __attribute__ (( __may_alias__ )) *src16_u = src;
+
+	/* Common case: 16-byte blocks */
+	if ( len == sizeof ( *dest16_u ) ) {
+		if ( sizeof ( unsigned long ) == sizeof ( uint64_t ) ) {
+			dest16_u->u64[0] ^= src16_u->u64[0];
+			dest16_u->u64[1] ^= src16_u->u64[1];
+		} else {
+			dest16_u->u32[0] ^= src16_u->u32[0];
+			dest16_u->u32[1] ^= src16_u->u32[1];
+			dest16_u->u32[2] ^= src16_u->u32[2];
+			dest16_u->u32[3] ^= src16_u->u32[3];
+		}
+		return dest;
+	}
+
+	return generic_memxor ( dest, src, len );
+}
+
 #endif /* _BITS_STRING_H */

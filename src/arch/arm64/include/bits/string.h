@@ -104,4 +104,36 @@ memmove ( void *dest, const void *src, size_t len ) {
 	return dest;
 }
 
+/**
+ * XOR memory region
+ *
+ * @v dest		Destination region
+ * @v src		Source region
+ * @v len		Length
+ * @ret dest		Destination region
+ */
+static inline __attribute__ (( always_inline )) void *
+memxor ( void *dest, const void *src, size_t len ) {
+	const char ( * smem ) [ len ] = src;
+	char ( * dmem ) [ len ] = dest;
+	uint8_t __attribute__ (( vector_size ( 16 ) )) discard_src;
+	uint8_t __attribute__ (( vector_size ( 16 ) )) discard_dest;
+
+	/* Common case: 16-byte blocks */
+	if ( len == 16 ) {
+		__asm__ ( "ldr %q2, %3\n\t"
+			  "ldr %q1, %0\n\t"
+			  "eor %1.16b, %1.16b, %2.16b\n\t"
+			  "str %q1, %0\n\t"
+			  : "+m" ( *dmem ),
+			    "=&w" ( discard_dest ),
+			    "=&w" ( discard_src )
+			  : "m" ( *smem ) );
+		return dest;
+	}
+
+	/* Otherwise, use generic implementation */
+	return generic_memxor ( dest, src, len );
+}
+
 #endif /* BITS_STRING_H */

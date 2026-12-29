@@ -117,4 +117,39 @@ memmove ( void *dest, const void *src, size_t len ) {
 	return dest;
 }
 
+/**
+ * XOR memory region
+ *
+ * @v dest		Destination region
+ * @v src		Source region
+ * @v len		Length
+ * @ret dest		Destination region
+ */
+static inline __attribute__ (( always_inline )) void *
+memxor ( void *dest, const void *src, size_t len ) {
+	const char ( * smem ) [ len ] = src;
+	char ( * dmem ) [ len ] = dest;
+
+	if ( __builtin_constant_p ( len ) && ( len == 0 ) ) {
+		/* Constant zero length: do nothing */
+	} else if ( __builtin_constant_p ( len ) && ( len <= 256 ) ) {
+		/* Constant small length: use XOR-in-place */
+		__asm__ ( "xc %O0(%2, %R0), %1"
+			  : "=Q" ( *dmem )
+			  : "Q" ( *smem ), "i" ( len )
+			  : "cc" );
+	} else if ( len == 16 ) {
+		/* Common case: 16-byte blocks */
+		__asm__ ( "xc %O0(16, %R0), %1"
+			  : "=Q" ( *dmem )
+			  : "Q" ( *smem )
+			  : "cc" );
+	} else {
+		/* Uncommon variable length: use generic implementation */
+		generic_memxor ( dest, src, len );
+	}
+
+	return dest;
+}
+
 #endif /* _BITS_STRING_H */

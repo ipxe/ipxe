@@ -105,6 +105,23 @@ void * generic_memmove ( void *dest, const void *src, size_t len ) {
 }
 
 /**
+ * XOR memory region
+ *
+ * @v dest		Destination region
+ * @v src		Source region
+ * @v len		Length
+ * @ret dest		Destination region
+ */
+void * generic_memxor ( void *dest, const void *src, size_t len ) {
+	const uint8_t *src_bytes = src;
+	uint8_t *dest_bytes = dest;
+
+	while ( len-- )
+		*(dest_bytes++) ^= *(src_bytes++);
+	return dest;
+}
+
+/**
  * Compare memory regions
  *
  * @v first		First region

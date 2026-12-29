@@ -61,4 +61,20 @@ memmove ( void *dest, const void *src, size_t len ) {
 	return dest;
 }
 
+/**
+ * XOR memory region
+ *
+ * @v dest		Destination region
+ * @v src		Source region
+ * @v len		Length
+ * @ret dest		Destination region
+ */
+static inline __attribute__ (( always_inline )) void *
+memxor ( void *dest, const void *src, size_t len ) {
+
+	/* Not yet optimised */
+	generic_memxor ( dest, src, len );
+	return dest;
+}
+
 #endif /* BITS_STRING_H */

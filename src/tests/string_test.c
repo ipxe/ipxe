@@ -196,6 +196,24 @@ static void string_test_exec ( void ) {
 		ok ( memcmp ( test, expected, sizeof ( test ) ) == 0 );
 	}
 
+	/* Test memxor() */
+	{
+		static uint8_t test[10] =
+			{ '>', 1, 2, 3, 4, 5, 6, 7, 8, '<' };
+		static const uint8_t expected[10] =
+			{ '>', 1, 2, 3, 4, 4, 4, 4, 12, '<' };
+		memxor ( ( test + 5 ), ( test + 1 ), 4 );
+		ok ( memcmp ( test, expected, sizeof ( test ) ) == 0 );
+	}
+	{
+		static uint8_t test[34] =
+			">0123456789abcdefIHGFEDCBA@      <";
+		static const uint8_t expected[34] =
+			">yyuuqquuyyABCDEFIHGFEDCBA@      <";
+		memxor ( ( test + 1 ), ( test + 17 ), 16 );
+		ok ( memcmp ( test, expected, sizeof ( test ) ) == 0 );
+	}
+
 	/* Test strdup() */
 	{
 		const char *orig = "testing testing";

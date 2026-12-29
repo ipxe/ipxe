@@ -20,6 +20,8 @@ extern void * generic_memcpy_reverse ( void *dest, const void *src,
 				       size_t len ) __nonnull;
 extern void * generic_memmove ( void *dest, const void *src,
 				size_t len ) __nonnull;
+extern void * generic_memxor ( void *dest, const void *src,
+			       size_t len ) __nonnull;
 
 #include <bits/string.h>
 
@@ -29,6 +31,7 @@ extern void * generic_memmove ( void *dest, const void *src,
 void * memset ( void *dest, int character, size_t len ) __nonnull;
 void * memcpy ( void *dest, const void *src, size_t len ) __nonnull;
 void * memmove ( void *dest, const void *src, size_t len ) __nonnull;
+void * memxor ( void *dest, const void *src, size_t len ) __nonnull;
 
 extern int __pure memcmp ( const void *first, const void *second,
 			   size_t len ) __nonnull;
