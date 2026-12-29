@@ -80,14 +80,14 @@ gcm_multiply_pmull ( struct gcm_context *gcm, union gcm_block *poly ) {
 	      /* Swap and save data value */
 	      "rev64 %5.16b, %5.16b\n\t"
 	      "st1 {%5.16b}, %0\n\t"
-	      : "+m" ( *poly ),
+	      : "+Q" ( *poly ),
 		"=&w" ( rhash ),
 		"=&w" ( rval ),
 		"=&w" ( rlo ),
 		"=&w" ( rmid ),
 		"=&w" ( rhi ),
 		"=&w" ( rtmp )
-	      : "m" ( gcm->key ),
+	      : "Q" ( gcm->key ),
 		"w" ( GCM_REVPOLY64 ) );
 }
 
