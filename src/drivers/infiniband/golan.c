@@ -2489,6 +2489,8 @@ static mlx_status shomron_fill_eth_send_wqe ( struct ib_device *ibdev,
 	nodnic_qp *nodnic_qp = flexboot_nodnic_qp->nodnic_queue_pair;
 	struct nodnic_send_ring *send_ring = &nodnic_qp->send;
 	mlx_uint32 qpn = 0;
+	void *buf;
+	physaddr_t addr;
 
 	eth_wqe = (struct shomron_nodnic_eth_send_wqe *)wqbb;
 	memset ( ( ( ( void * ) eth_wqe ) ), 0,
@@ -2518,14 +2520,22 @@ static mlx_status shomron_fill_eth_send_wqe ( struct ib_device *ibdev,
 	memcpy((void *)&eth_wqe->ctrl + SHOMRON_INLINE_HEADERS_OFFSET,
 			iobuf->data + 2, SHOMRON_INLINE_HEADERS_SIZE - 2);
 	iob_pull(iobuf, SHOMRON_INLINE_HEADERS_SIZE);
+	if ( iob_len( iobuf ) > FLEXBOOT_NODNIC_PACKET_BUF_SIZE ) {
+		status = -ERANGE;
+		goto err;
+	}
+        buf = flexboot_nodnic_qp->send.addr + ((qp->send.num_wqes - 1) & wqe_index) *
+                                             FLEXBOOT_NODNIC_PACKET_BUF_SIZE;
+	memcpy(buf, iobuf->data, iob_len ( iobuf ));
+        addr = dma(&flexboot_nodnic_qp->send.map, buf);
 	MLX_FILL_1 ( &eth_wqe->data[0], 0,
 		     byte_count, iob_len ( iobuf ) );
 	MLX_FILL_1 ( &eth_wqe->data[0], 1, l_key,
 			flexboot_nodnic->device_priv.lkey );
 	MLX_FILL_H ( &eth_wqe->data[0], 2,
-		     local_address_h, virt_to_bus ( iobuf->data ) );
+		     local_address_h, addr );
 	MLX_FILL_1 ( &eth_wqe->data[0], 3,
-		     local_address_l, virt_to_bus ( iobuf->data ) );
+		     local_address_l, addr );
 err:
 	return status;
 }

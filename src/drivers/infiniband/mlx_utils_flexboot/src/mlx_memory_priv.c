@@ -5,6 +5,7 @@
  *      Author: maord
  */
 
+#include <ipxe/dma.h>
 #include <ipxe/malloc.h>
 #include <stddef.h>
 #include <string.h>
@@ -55,14 +56,15 @@ mlx_memory_free_priv(
 }
 mlx_status
 mlx_memory_alloc_dma_priv(
-					IN mlx_utils *utils __attribute__ ((unused)),
+					IN mlx_utils *utils,
 					IN mlx_size size ,
 					IN mlx_size align,
-					OUT mlx_void **ptr
+					OUT mlx_void **ptr,
+					OUT mlx_dma *map
 					)
 {
 	mlx_status status = MLX_SUCCESS;
-	*ptr = malloc_phys(size, align);
+	*ptr = dma_alloc(utils->dma, map, size, align);
 	if (*ptr == NULL) {
 		status = MLX_OUT_OF_RESOURCES;
 	} else {
@@ -75,11 +77,12 @@ mlx_status
 mlx_memory_free_dma_priv(
 					IN mlx_utils *utils __attribute__ ((unused)),
 					IN mlx_size size ,
-					IN mlx_void *ptr
+					IN mlx_void *ptr,
+					IN mlx_dma *map
 					)
 {
 	mlx_status status = MLX_SUCCESS;
-	free_phys(ptr, size);
+	dma_free(map, ptr, size);
 	return status;
 }
 mlx_status
@@ -88,21 +91,23 @@ mlx_memory_map_dma_priv(
 					IN mlx_void *addr ,
 					IN mlx_size number_of_bytes __attribute__ ((unused)),
 					OUT mlx_physical_address *phys_addr,
-					OUT mlx_void **mapping __attribute__ ((unused))
+					IN mlx_dma *map
 					)
 {
 	mlx_status status = MLX_SUCCESS;
-	*phys_addr = virt_to_bus(addr);
+	*phys_addr = dma(map, addr);
 	return status;
 }
 
 mlx_status
 mlx_memory_ummap_dma_priv(
 					IN mlx_utils *utils __attribute__ ((unused)),
-					IN mlx_void *mapping __attribute__ ((unused))
+					IN mlx_dma *map __attribute__ ((unused))
 					)
 {
 	mlx_status status = MLX_SUCCESS;
+	/* DMA Unmapping is done in mlx_memory_free_dma_priv by dma_free; we
+	 * can't really call unmap here without doing a double free */
 	return status;
 }
 
