@@ -137,41 +137,6 @@ gcm_count ( union gcm_block *ctr, uint32_t delta ) {
 }
 
 /**
- * XOR partial data block
- *
- * @v src1		Source buffer 1
- * @v src2		Source buffer 2
- * @v dst		Destination buffer
- * @v len		Length
- */
-static inline void gcm_xor ( const void *src1, const void *src2, void *dst,
-			     size_t len ) {
-	uint8_t *dst_bytes = dst;
-	const uint8_t *src1_bytes = src1;
-	const uint8_t *src2_bytes = src2;
-
-	/* XOR one byte at a time */
-	while ( len-- )
-		*(dst_bytes++) = ( *(src1_bytes++) ^ *(src2_bytes++) );
-}
-
-/**
- * XOR whole data block in situ
- *
- * @v src		Source block
- * @v dst		Destination block
- */
-static inline void gcm_xor_block ( const union gcm_block *src,
-				   union gcm_block *dst ) {
-
-	/* XOR whole dwords */
-	dst->dword[0] ^= src->dword[0];
-	dst->dword[1] ^= src->dword[1];
-	dst->dword[2] ^= src->dword[2];
-	dst->dword[3] ^= src->dword[3];
-}
-
-/**
  * Multiply polynomial by (x)
  *
  * @v mult		Multiplicand
@@ -224,8 +189,9 @@ static void gcm_cache_tables ( struct gcm_context *gcm ) {
 
 			/* Odd number: entry[i] = entry[i - 1] + poly */
 			other = ( this & 0x7f ); /* bit-reversed (i - 1) */
-			gcm_xor ( &gcm->key, &gcm_cached_mult[other], mult,
-				  sizeof ( *mult ) );
+			memcpy ( mult, &gcm_cached_mult[other],
+				 sizeof ( *mult ) );
+			memxor ( mult, &gcm->key, sizeof ( *mult ) );
 			reduce = gcm_cached_reduce[other];
 			reduce ^= be16_to_cpu ( GCM_POLY << 8 );
 			gcm_cached_reduce[this] = reduce;
@@ -293,7 +259,7 @@ static void gcm_multiply_tables ( struct gcm_context *gcm,
 	memcpy ( &res, &gcm_cached_mult[ *byte ], sizeof ( res ) );
 	for ( byte-- ; byte >= &poly->byte[0] ; byte-- ) {
 		gcm_multiply_x_8 ( &res );
-		gcm_xor_block ( &gcm_cached_mult[ *byte ], &res );
+		memxor ( &res, &gcm_cached_mult[ *byte ], sizeof ( res ) );
 	}
 
 	/* Overwrite result */
@@ -349,7 +315,7 @@ static void gcm_hash ( struct gcm_context *gcm, union gcm_block *hash ) {
 	DBGC2_HDA ( gcm, 0, hash, sizeof ( *hash ) );
 
 	/* Update hash */
-	gcm_xor_block ( &gcm->hash, hash );
+	memxor ( hash, &gcm->hash, sizeof ( *hash ) );
 	gcm_multiply_key ( gcm, hash );
 	DBGC2 ( gcm, "GCM %p GHASH(H,A,C):\n", gcm );
 	DBGC2_HDA ( gcm, 0, hash, sizeof ( *hash ) );
@@ -375,7 +341,6 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 	union gcm_block tmp;
 	uint64_t *total;
 	size_t frag_len;
-	size_t enc_len;
 	unsigned int block;
 
 	/* Calculate block number (for debugging) */
@@ -389,6 +354,10 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 		  &gcm->len.len.data : &gcm->len.len.add );
 	*total += ( len * 8 );
 
+	/* Copy data, if required */
+	if ( dst && ( dst != src ) )
+		memcpy ( dst, src, len );
+
 	/* Process data */
 	for ( ; len ; src += frag_len, len -= frag_len, block++ ) {
 
@@ -398,11 +367,7 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 			frag_len = sizeof ( tmp );
 
 		/* Update hash with input data */
-		if ( frag_len == sizeof ( tmp ) ) {
-			gcm_xor_block ( src, &gcm->hash );
-		} else {
-			gcm_xor ( src, &gcm->hash, &gcm->hash, frag_len );
-		}
+		memxor ( &gcm->hash, src, frag_len );
 
 		/* Encrypt/decrypt block, if applicable */
 		if ( dst ) {
@@ -419,17 +384,11 @@ static void gcm_process ( struct cipher_algorithm *cipher,
 			DBGC2_HDA ( gcm, 0, &tmp, sizeof ( tmp ) );
 
 			/* Encrypt/decrypt data */
-			gcm_xor ( src, &tmp, dst, frag_len );
+			memxor ( dst, &tmp, frag_len );
 			dst += frag_len;
 
 			/* Update hash with encrypted data, if applicable */
-			enc_len = ( frag_len & flags );
-			if ( enc_len == sizeof ( tmp ) ) {
-				gcm_xor_block ( &tmp, &gcm->hash );
-			} else {
-				gcm_xor ( &tmp, &gcm->hash, &gcm->hash,
-					  enc_len );
-			}
+			memxor ( &gcm->hash, &tmp, ( frag_len & flags ) );
 		}
 
 		/* Update hash */
@@ -598,7 +557,7 @@ void gcm_auth ( struct cipher_algorithm *cipher, void *ctx, void *auth ) {
 	DBGC2_HDA ( gcm, 0, &tmp, sizeof ( tmp ) );
 
 	/* Construct tag */
-	gcm_xor_block ( &tmp, tag );
+	memxor ( tag, &tmp, sizeof ( *tag ) );
 	DBGC2 ( gcm, "GCM %p T:\n", gcm );
 	DBGC2_HDA ( gcm, 0, tag, sizeof ( *tag ) );
 }

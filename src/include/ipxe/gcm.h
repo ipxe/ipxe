@@ -307,8 +307,6 @@ union gcm_block {
 	uint8_t byte[16];
 	/** Raw words */
 	uint16_t word[8];
-	/** Raw dwords */
-	uint32_t dword[4];
 	/** Counter */
 	struct gcm_counter ctr;
 	/** Lengths */
