@@ -1,13 +1,17 @@
 #ifndef BITS_STRING_H
 #define BITS_STRING_H
 
-FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
-
 /** @file
  *
- * String functions
+ * Generic architecture-specific string functions
+ *
+ * This file is included only if the architecture does not provide its
+ * own version of this file.
  *
  */
+
+FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
+FILE_SECBOOT ( PERMITTED );
 
 /**
  * Fill memory region
