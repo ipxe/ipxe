@@ -948,14 +948,19 @@ struct lm_error_recovery
 #define FW_STATUS_REG_CODE_READY    0x8000UL
 #define ER_MAX_BAILOUT_POST_RST     60
 #define ER_MAX_WAIT_PERIOD_DSECS    600
-#define ER_MAX_RST_MIN_DSECS        100
+
+#define ER_MAX_DELAY_AFTER_RST_DSECS  20
+#define ER_MAX_RST_MIN_DSECS          100
+
 #define ER_MIN_POLL_FREQ            1
 #define ER_MAX_POLL_FREQ            600
+
 #define ER_MAX_RST_ATTEMPTS         3
   u8  rst_min_dsecs;
   u8  reg_array_cnt;
   u8  er_initiate;
-  u8  rsvd[3];
+  u8  rst_attempts;
+  u8  rsvd[2];
 };
 
 struct bnxt {
@@ -1012,6 +1017,8 @@ struct bnxt {
 	void                      *bar0;
 	void                      *bar1;
 	void                      *bar2;
+	unsigned long             bar0_size;
+	unsigned long             bar1_size;
 /* Device info. */
 	u16                       chip_num;
 /* chip num:16-31, rev:12-15, metal:4-11, bond_id:0-3 */
@@ -1118,5 +1125,13 @@ struct bnxt {
 #define CHIP_NUM_57608       0x1760
 #define CHIP_NUM_57604       0x1761
 #define CHIP_NUM_57602       0x1762
-#define BNXT_ER_TIMER_INTERVAL(x) ( TICKS_PER_SEC * ( (x)->er.drv_poll_freq ) )
-#define BNXT_ER_WAIT_TIMER_INTERVAL(x) ( TICKS_PER_SEC * ( ( (x)->er.normal_wait_period / 10 ) ) )
+
+#define BNXT_ER_POLL_FREQ(x) \
+	( ( (x)->er.drv_poll_freq < ER_MIN_POLL_FREQ ) ? ER_MIN_POLL_FREQ : \
+	  ( (x)->er.drv_poll_freq > ER_MAX_POLL_FREQ ) ? ER_MAX_POLL_FREQ : \
+	  (x)->er.drv_poll_freq )
+
+#define BNXT_ER_TIMER_INTERVAL(x) ( TICKS_PER_SEC * BNXT_ER_POLL_FREQ ( x ) )
+#define BNXT_ER_WAIT_TIMER_INTERVAL(x) \
+	( TICKS_PER_SEC * ( ( (x)->er.normal_wait_period / 10 ) ? \
+			 ( (x)->er.normal_wait_period / 10 ) : 1 ) )
