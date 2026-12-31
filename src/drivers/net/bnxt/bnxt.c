@@ -163,6 +163,9 @@ static int bnxt_get_pci_info ( struct bnxt *bp )
 		return STATUS_FAILURE;
 	}
 
+	bp->bar0_size = pci_bar_size ( bp->pdev, PCI_BASE_ADDRESS_0 );
+	bp->bar1_size = pci_bar_size ( bp->pdev, PCI_BASE_ADDRESS_2 );
+
 	/* Virtual function */
 	bp->vf = bnxt_is_pci_vf ( bp->pdev );
 
@@ -294,13 +297,20 @@ u8 bnxt_add_vlan ( struct io_buffer *iob, u16 vlan )
 	return 0;
 }
 
+/** Maximum number of packet bytes included in debug hex dumps */
+#define DBG_PKT_DUMP_MAX_BYTES 64
+
+#define DBG_PKT_DUMP_LEN( len ) \
+	( ( ( len ) > DBG_PKT_DUMP_MAX_BYTES ) ? \
+	  DBG_PKT_DUMP_MAX_BYTES : ( len ) )
+
 static inline u16 bnxt_rx_dump_len ( struct io_buffer *iob, u16 rx_len )
 {
 	size_t avail = iob_len ( iob ) + iob_tailroom ( iob );
 
 	if ( ( size_t ) rx_len > avail )
-		return ( u16 ) avail;
-	return rx_len;
+		rx_len = ( u16 ) avail;
+	return DBG_PKT_DUMP_LEN ( rx_len );
 }
 
 static u16 bnxt_get_pkt_vlan ( char *src, size_t len )
@@ -547,9 +557,9 @@ void bnxt_rx_process ( struct net_device *dev, struct bnxt *bp,
 
 	bnxt_post_rx_buffers ( bp );
 	bnxt_adv_cq_index ( bp, 2 ); /* Rx completion is 2 entries. */
-	DBGC2 ( bp, "BNXT %p RX stat total %d good %d drop err %d lb %d\n",
-		bp, bp->rx.cnt, bp->rx.good, bp->rx.drop_err,
-		bp->rx.drop_lb );
+	DBGC2 ( bp, "BNXT %p RX stat total %d good %d drop err %d lb %d "
+		"len %d\n", bp, bp->rx.cnt, bp->rx.good, bp->rx.drop_err,
+		bp->rx.drop_lb, bp->rx.drop_len );
 }
 
 static int bnxt_rx_complete ( struct net_device *dev,
@@ -1130,6 +1140,63 @@ static int bnxt_hwrm_func_cfg_req ( struct bnxt *bp )
 	return wait_resp ( bp, bp->hwrm_cmd_timeout, cmd_len, __func__ );
 }
 
+#define BNXT_FW_HEALTH_WIN_OFF	0x3000
+#define BNXT_REG_WINDOW_BASE	0x400
+#define BNXT_GRC_BASE_MASK	0xfff
+#define BNXT_GRC_OFFSET_MASK	0xffc
+
+#define BNXT_PCI_CFG_SPACE_SIZE	0x1000
+
+#define BNXT_GRC_MAX_WINDOW_BASE	0x00400000UL
+
+static int bnxt_er_off_in_bar ( void *bar, unsigned long bar_size,
+				u32 reg_off )
+{
+	if ( ! bar )
+		return 0;
+
+	if ( bar_size < sizeof ( u32 ) )
+		return 0;
+
+	return ( reg_off <= ( bar_size - sizeof ( u32 ) ) );
+}
+
+static int bnxt_er_reg_valid ( struct bnxt *bp, u32 reg_addr, u32 mask )
+{
+	u32 reg_off = reg_addr & mask;
+
+	switch ( reg_addr & ER_QCFG_RESET_REG_ADDR_SPACE_MASK ) {
+		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_PCIE_CFG:
+			return ( reg_off <=
+				 ( BNXT_PCI_CFG_SPACE_SIZE - sizeof ( u32 ) ) );
+		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_GRC:
+			if ( ! bnxt_er_off_in_bar ( bp->bar0, bp->bar0_size,
+				BNXT_FW_HEALTH_WIN_OFF |
+				BNXT_GRC_OFFSET_MASK ) )
+				return 0;
+
+			return ( ( reg_addr & ~BNXT_GRC_BASE_MASK ) <
+				 BNXT_GRC_MAX_WINDOW_BASE );
+		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_BAR0:
+			return bnxt_er_off_in_bar ( bp->bar0, bp->bar0_size,
+				reg_off );
+		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_BAR1:
+			return bnxt_er_off_in_bar ( bp->bar1, bp->bar1_size,
+				reg_off );
+		default:
+			return 0;
+	}
+}
+
+static void bnxt_er_disable ( struct bnxt *bp )
+{
+	bp->err_rcvry_supported          = 0;
+	bp->er.error_recvry_supported    = 0;
+	bp->er.driver_initiated_recovery = 0;
+	bp->er.reg_array_cnt             = 0;
+	bp->er.flags                     = 0;
+}
+
 static int bnxt_hwrm_error_recovery_req ( struct bnxt *bp )
 {
 	struct hwrm_error_recovery_qcfg_input *req;
@@ -1200,10 +1267,39 @@ static int bnxt_hwrm_error_recovery_req ( struct bnxt *bp )
 	DBGP ( "bailout_post_reset  = 0x%x\n", resp->max_bailout_time );
 	DBGP ( "reg_array_cnt       = %x\n", resp->reg_array_cnt );
 
+	if ( ! bnxt_er_reg_valid ( bp, bp->er.fw_status_reg,
+			ER_QCFG_FW_HEALTH_REG_ADDR_MASK ) ||
+	     ! bnxt_er_reg_valid ( bp, bp->er.fw_hb_reg,
+			ER_QCFG_FW_HB_REG_ADDR_MASK ) ||
+	     ! bnxt_er_reg_valid ( bp, bp->er.fw_rst_cnt_reg,
+			ER_QCFG_FW_RESET_CNT_REG_ADDR_MASK ) ||
+	     ! bnxt_er_reg_valid ( bp, bp->er.rst_inprg_reg,
+			ER_QCFG_RESET_INPRG_REG_ADDR_MASK ) ||
+	     ! bnxt_er_reg_valid ( bp, bp->er.recvry_cnt_reg,
+			ER_QCFG_RCVRY_CNT_REG_ADDR_MASK ) ) {
+		DBGP ( "- %s (  ): out of range health register, "
+		       "error recovery disabled\n", __func__ );
+		bnxt_er_disable ( bp );
+		return STATUS_SUCCESS;
+	}
+
 	for ( i = 0; i < reg_array_cnt; i++ ) {
+		if ( ! bnxt_er_reg_valid ( bp, resp->reset_reg[i],
+				ER_QCFG_RESET_REG_ADDR_MASK ) ) {
+			DBGP ( "- %s (  ): out of range reset_reg[%d] "
+			       "%x, error recovery disabled\n",
+			       __func__, i, resp->reset_reg[i] );
+			bnxt_er_disable ( bp );
+			return STATUS_SUCCESS;
+		}
+
 		bp->er.rst_reg[i]         = resp->reset_reg[i];
 		bp->er.rst_reg_val[i]     = resp->reset_reg_val[i];
-		bp->er.delay_after_rst[i] = resp->delay_after_reset[i];
+
+		bp->er.delay_after_rst[i] =
+			( resp->delay_after_reset[i] > ER_MAX_DELAY_AFTER_RST_DSECS )
+			? ER_MAX_DELAY_AFTER_RST_DSECS
+			: resp->delay_after_reset[i];
 
 		DBGP ( "rst_reg     = %x    ", bp->er.rst_reg[i] );
 		DBGP ( "rst_reg_val = %x    ", bp->er.rst_reg_val[i] );
@@ -2308,6 +2404,8 @@ static int bnxt_open ( struct net_device *dev )
 
 	DBGP ( "%s\n", __func__ );
 
+	bp->er.rst_attempts = 0;
+
 	/* Allocate and Initialise device specific parameters */
 	if ( bnxt_alloc_rings_mem ( bp ) != 0 ) {
 		DBGP ( "- %s (  ): bnxt_alloc_rings_mem Failed\n", __func__ );
@@ -2380,7 +2478,8 @@ static int bnxt_tx ( struct net_device *dev, struct io_buffer *iob )
 	if ( bp->tx.prod_id > entry )
 		bp->tx.epoch ^= 1;
 	DBGC2 ( bp, "BNXT %p TX(%d) len %d\n", bp, bp->tx.prod_id, len );
-	DBGC2_HDA ( bp, virt_to_phys ( iob->data ), iob->data, len );
+	DBGC2_HDA ( bp, virt_to_phys ( iob->data ), iob->data,
+		    DBG_PKT_DUMP_LEN ( len ) );
 	/* Packets are ready, update Tx producer idx local and on card. */
 	bnxt_db_tx ( bp, ( u32 ) entry );
 	bp->tx.prod_id = entry;
@@ -2415,11 +2514,6 @@ void bnxt_link_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt )
 	DBGC ( bp, "BNXT %p port %d link %s\n", bp, bp->port_idx,
 	       ( ( bp->link_status == STATUS_LINK_ACTIVE ) ? "up" : "down" ) );
 }
-
-#define BNXT_FW_HEALTH_WIN_OFF	0x3000
-#define BNXT_REG_WINDOW_BASE	0x400
-#define BNXT_GRC_BASE_MASK	0xfff
-#define BNXT_GRC_OFFSET_MASK	0xffc
 
 u32 bnxt_er_reg_write ( struct bnxt *bp, u32 reg_addr, u32 reg_val)
 {
@@ -2456,6 +2550,11 @@ u32 bnxt_er_get_reg_val ( struct bnxt *bp, u32 reg_addr, u32 reg_type, u32 mask 
 {
 	u32 reg_val = 0;
 
+	if ( ! bnxt_er_reg_valid ( bp, reg_addr, mask ) ) {
+		DBGP ( "%s: rejecting reg_addr %x\n", __func__, reg_addr );
+		return 0;
+	}
+
 	switch ( reg_type ) {
 		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_PCIE_CFG:
 			pci_read_config_dword ( bp->pdev, reg_addr & mask, &reg_val );
@@ -2480,6 +2579,11 @@ void bnxt_rst_reg_val ( struct bnxt *bp, u32 reg_addr, u32 reg_val )
 {
 	u32 mask = ER_QCFG_RESET_REG_ADDR_MASK;
 	u32 reg_type = reg_addr & ER_QCFG_RESET_REG_ADDR_SPACE_MASK;
+
+	if ( ! bnxt_er_reg_valid ( bp, reg_addr, mask ) ) {
+		DBGP ( "%s: rejecting reg_addr %x\n", __func__, reg_addr );
+		return;
+	}
 
 	switch ( reg_type ) {
 		case ER_QCFG_FW_HEALTH_REG_ADDR_SPACE_PCIE_CFG:
@@ -2541,9 +2645,19 @@ void bnxt_er_task ( struct bnxt* bp, u8 hb_task )
 
 		if ( present_hb_cnt != bp->er.last_fw_hb ) {
 			bp->er.last_fw_hb = present_hb_cnt;
+			bp->er.rst_attempts = 0;
 			return;
 		}
 	}
+
+	if ( bp->er.rst_attempts >= ER_MAX_RST_ATTEMPTS ) {
+		DBGP ( "%s(): %d recovery attempts failed, giving up\n",
+		       __func__, bp->er.rst_attempts );
+		bp->er.driver_initiated_recovery = 0;
+		stop_timer ( &bp->task_timer );
+		return;
+	}
+	bp->er.rst_attempts++;
 
 	/* Heartbeat not incrementing, trigger error recovery */
 	DBGP ( "%s(): Trigger Error Recovery\n", __func__ );
@@ -2595,14 +2709,19 @@ void bnxt_er_task ( struct bnxt* bp, u8 hb_task )
 	}
 
 	if ( bp->er.fw_health_status == FW_STATUS_REG_CODE_READY ) {
+		bnxt_down_nic ( bp );
+
 		/* Initialize resources */
 		bnxt_mm_nic ( bp );
 
 		/* Get device specific information */
-		bnxt_up_chip ( bp );
-
-		/* Allocate queues */
-		bnxt_up_nic ( bp );
+		if ( ( bnxt_up_chip ( bp ) == STATUS_SUCCESS ) &&
+		     ( bnxt_up_nic ( bp ) == STATUS_SUCCESS ) ) {
+			bp->er.rst_attempts = 0;
+		} else {
+			DBGP ( "- %s (  ): recovery bring-up failed\n", __func__ );
+			bnxt_down_nic ( bp );
+		}
 	}
 
 	/* Clear Reset in progress flag */
@@ -2613,6 +2732,9 @@ void bnxt_er_task ( struct bnxt* bp, u8 hb_task )
 void bnxt_process_er_event ( struct bnxt *bp,
 		struct hwrm_async_event_cmpl *evt )
 {
+	if ( ! bp->err_rcvry_supported )
+		return;
+
 	if ( evt->event_data1 &
 			ASYNC_EVENT_CMPL_ER_EVENT_DATA1_RECOVERY_ENABLED ) {
 		bp->er.driver_initiated_recovery = 1;
@@ -2870,9 +2992,9 @@ static void bnxt_er_task_timer ( struct retry_timer *timer, int over __unused )
 	struct bnxt *bp = container_of ( timer, struct bnxt, task_timer );
 
 	/* Restart timer */
-	start_timer_fixed ( timer, BNXT_ER_TIMER_INTERVAL ( bp ) );
 	if ( bp->er.driver_initiated_recovery ) {
 		bnxt_er_task ( bp, 1 );
+		start_timer_fixed ( timer, BNXT_ER_TIMER_INTERVAL ( bp ) );
 	}
 }
 
